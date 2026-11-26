@@ -32,22 +32,26 @@ function CompanyForm({ company, onClose, onSaved }) {
   const plans = useResource('/api/admin/plans');
   const editing = Boolean(company?.id);
   const [form, setForm] = useState(() => (editing
-    ? { ...BLANK, ...company, planId: company.planId || company.planDetail?.id || '', limits: { ...BLANK.limits, ...company.limits, ...(company.hasBranches && company.poolLogins != null ? { maxConcurrentLogins: company.poolLogins } : {}), maxBranches: company.maxBranches ?? 1, ...(company.maxClients != null ? { maxClients: company.maxClients } : {}), ...(company.maxDesigns != null ? { maxDesigns: company.maxDesigns } : {}) }, features: { ...BLANK.features, ...company.features } }
+    ? { ...BLANK, ...company, planId: company.planId || company.planDetail?.id || '', planName: (company.organizationName || company.name).slice(0, 80), priceMonthly: company.planDetail?.priceMonthly ?? 0, limits: { ...BLANK.limits, ...company.limits, ...(company.hasBranches && company.poolLogins != null ? { maxConcurrentLogins: company.poolLogins } : {}), maxBranches: company.maxBranches ?? 1, ...(company.maxClients != null ? { maxClients: company.maxClients } : {}), ...(company.maxDesigns != null ? { maxDesigns: company.maxDesigns } : {}) }, features: { ...BLANK.features, ...company.features } }
     : { ...BLANK, password: randomPassword(), branchOwnerPassword: randomPassword() }));
   const hasBranches = editing ? Boolean(company.hasBranches) : form.hasBranches;
   const [tab, setTab] = useState('profile');
+  const [planTouched, setPlanTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const v = useValidation(editing ? adminCompanyUpdateSchema : adminCompanyCreateSchema, form);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const selectedPlan = (plans.data || []).find((p) => p.id === form.planId);
-  const customPlan = selectedPlan?.kind === 'custom';
+  const customPlan = editing || planTouched || selectedPlan?.kind === 'custom';
 
-  const pickPlan = (planId) => {
+  const pickPlan = (planId, activateCustom = true) => {
     const p = (plans.data || []).find((x) => x.id === planId);
+    if (activateCustom) setPlanTouched(true);
     setForm((f) => ({
       ...f,
       planId,
+      planName: (editing ? company.organizationName || company.name : f.name || '').slice(0, 80),
+      priceMonthly: p?.priceMonthly ?? f.priceMonthly ?? 0,
       limits: p && p.kind !== 'custom' ? { ...f.limits, maxConcurrentLogins: p.maxConcurrentLogins, ...(p.maxBranches != null ? { maxBranches: p.maxBranches } : {}), ...(p.maxClients != null ? { maxClients: p.maxClients } : {}), ...(p.maxDesigns != null ? { maxDesigns: p.maxDesigns } : {}) } : f.limits,
     }));
   };
@@ -56,17 +60,18 @@ function CompanyForm({ company, onClose, onSaved }) {
     if (editing || form.planId || !plans.data?.length) return;
     const basic = plans.data.find((p) => p.code === 'basic') || plans.data[0];
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (basic) pickPlan(basic.id);
+    if (basic) pickPlan(basic.id, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plans.data, editing]);
 
   const submit = async () => {
     const body = v.validate();
     if (!body) return setTab('profile');
+    const payload = planTouched ? { ...body, customizePlan: true } : body;
     setBusy(true);
     setError('');
     try {
-      const saved = editing ? await api(`/api/admin/companies/${company.id}`, { method: 'PATCH', body }) : await api('/api/admin/companies', { method: 'POST', body });
+      const saved = editing ? await api(`/api/admin/companies/${company.id}`, { method: 'PATCH', body: payload }) : await api('/api/admin/companies', { method: 'POST', body: payload });
       onSaved(saved, editing ? null : {
         hasBranches: form.hasBranches,
         email: form.loginEmail,
@@ -111,7 +116,7 @@ function CompanyForm({ company, onClose, onSaved }) {
             </div>
           </fieldset>
         )}
-        <FormField label="Company name" className="sm:col-span-2" error={v.error('name')}><NameInput kind="business" maxLength={120} value={form.name} onValue={(x) => set({ name: x })} placeholder="Sunrise Solar Pvt Ltd" /></FormField>
+        <FormField label="Company name" className="sm:col-span-2" error={v.error('name')}><NameInput kind="business" maxLength={120} value={form.name} onValue={(x) => setForm((f) => ({ ...f, name: x, ...(!editing && (!planTouched || !f.planName) ? { planName: x.slice(0, 80) } : {}) }))} placeholder="Sunrise Solar Pvt Ltd" /></FormField>
         {editing && hasBranches && (
           <FormField label="Company admin email" hint="Signs in to the company dashboard: masters and every branch." error={v.error('adminEmail')} className="sm:col-span-2">
             <Input type="email" value={form.adminEmail || ''} onValue={(x) => set({ adminEmail: x })} />
@@ -143,26 +148,35 @@ function CompanyForm({ company, onClose, onSaved }) {
         )}
       </div>
       <div className={tab === 'access' ? 'grid gap-4 sm:grid-cols-2' : 'hidden'}>
-        <FormField label="Plan" hint="Fixed plans only. Custom plans go through Custom requests after the company pays.">
+        <FormField label={editing ? 'Base plan' : 'Plan'} hint="Selecting a plan or changing its limits enables a custom name and price for this company.">
           <Select required value={form.planId} onValue={pickPlan}>
             <option value="">Choose a plan</option>
+            {editing && selectedPlan?.kind === 'custom' && <option value={selectedPlan.id}>{selectedPlan.name} · ₹{selectedPlan.priceMonthly}/mo</option>}
             {(plans.data || []).filter((p) => p.active && p.kind === 'fixed').map((p) => <option key={p.id} value={p.id}>{p.name} · ₹{p.priceMonthly}/mo</option>)}
           </Select>
         </FormField>
         <FormField label="Status" hint="Suspended companies cannot sign in."><Select value={form.status} onValue={(v) => set({ status: v })}><option value="active">Active</option><option value="suspended">Suspended</option></Select></FormField>
+        <>
+          <FormField label="Custom plan name" hint={planTouched ? 'Defaults to the company name.' : 'Select a base plan or change a limit to edit this field.'} error={v.error('planName')}>
+            <Input required disabled={!planTouched} maxLength={80} value={form.planName || ''} onValue={(x) => set({ planName: x })} />
+          </FormField>
+          <FormField label="Monthly price" hint={planTouched ? 'Defaults to the selected plan price.' : 'Select a base plan or change a limit to edit this field.'} error={v.error('priceMonthly')}>
+            <Input required disabled={!planTouched} type="number" min={0} step="0.01" value={form.priceMonthly ?? ''} onValue={(x) => set({ priceMonthly: x })} />
+          </FormField>
+        </>
         <FormField label={hasBranches ? 'Concurrent sign-ins (whole company)' : 'Concurrent sign-ins'} hint={hasBranches ? 'Shared out between branches by the company admin; can’t be lower than what the branches already hold.' : customPlan ? 'Active devices (company + agents) for this custom plan.' : 'Active devices (company + agents). Copied from the plan.'}>
-          <Input type="number" min={1} step="1" disabled={!customPlan && Boolean(selectedPlan)} value={form.limits.maxConcurrentLogins} onValue={(x) => set({ limits: { ...form.limits, maxConcurrentLogins: x } })} />
+          <Input type="number" min={1} step="1" value={form.limits.maxConcurrentLogins} onValue={(x) => { setPlanTouched(true); set({ limits: { ...form.limits, maxConcurrentLogins: x } }); }} />
         </FormField>
         {hasBranches && (
           <FormField label="Maximum branches" hint="How many branch locations this company can create in the app.">
-            <Input type="number" min={1} step="1" value={form.limits.maxBranches ?? 1} onValue={(x) => set({ limits: { ...form.limits, maxBranches: x } })} />
+            <Input type="number" min={1} step="1" value={form.limits.maxBranches ?? 1} onValue={(x) => { setPlanTouched(true); set({ limits: { ...form.limits, maxBranches: x } }); }} />
           </FormField>
         )}
         <FormField label="Max clients (across all branches)" hint="One combined total for the whole company, not per branch.">
-          <Input type="number" min={1} step="1" value={form.limits.maxClients ?? ''} onValue={(x) => set({ limits: { ...form.limits, maxClients: x } })} />
+          <Input type="number" min={1} step="1" value={form.limits.maxClients ?? ''} onValue={(x) => { setPlanTouched(true); set({ limits: { ...form.limits, maxClients: x } }); }} />
         </FormField>
         <FormField label="Max designs (across all branches)" hint="One combined total of proposals for the whole company, not per branch.">
-          <Input type="number" min={1} step="1" value={form.limits.maxDesigns ?? ''} onValue={(x) => set({ limits: { ...form.limits, maxDesigns: x } })} />
+          <Input type="number" min={1} step="1" value={form.limits.maxDesigns ?? ''} onValue={(x) => { setPlanTouched(true); set({ limits: { ...form.limits, maxDesigns: x } }); }} />
         </FormField>
         <FormField label="Internal notes" optional hint="Only visible to super admins." className="sm:col-span-2"><Textarea value={form.notes} onValue={(v) => set({ notes: v })} maxLength={1000} /></FormField>
       </div>

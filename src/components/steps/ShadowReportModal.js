@@ -47,6 +47,7 @@ export default function ShadowReportModal({ open, onClose, design, mode = 'repor
         designId: st.designId,
         proposalNo: st.proposalNo,
         validUntil: st.validUntil,
+        subsidy: st.subsidy,
         cover: st.cover,
         pages: st.pdfPages || null, // the pages picked at download (null: the whole proposal)
         shadow: { meta: res.meta, seasons: REPORT_SEASONS, results: res.results, summaries: res.summaries },
