@@ -43,6 +43,35 @@ export function pricedMemberCatalog(design) {
   return rows;
 }
 
+export const quoteMaterialKey = (item, index) => item.categoryId ? `material:${item.categoryId}` : `item:${index}`;
+
+export function quotePricingMembers(quote) {
+  if (!quote || quote.pricingMode === 'package') return [];
+  const member = (item, key) => ({
+    key,
+    shortLabel: item.category || item.name,
+    label: item.category ? `${item.category}: ${item.name}` : item.name,
+    amount: (Number(item.qty) || 0) * (Number(item.price) || 0),
+  });
+  return [
+    ...(quote.items || []).map((item, i) => member(item, quoteMaterialKey(item, i))),
+    ...(quote.extraItems || []).flatMap((item, i) => item?.name?.trim() ? [member(item, `extra:${i}`)] : []),
+  ];
+}
+
+export function quotePricingGroups(quote, members = quotePricingMembers(quote)) {
+  if (!isCombinedPricing(quote) || quote.pricingMode === 'package') return [];
+  return resolvePricingGroups(quote.pricingGroups, members);
+}
+
+export function resolvePricingGroups(groups, members) {
+  const available = new Set(members.map((m) => m.key));
+  return normalizePricingGroups(groups).flatMap((group) => {
+    const memberKeys = group.memberKeys.filter((key) => available.delete(key));
+    return memberKeys.length ? [{ ...group, memberKeys, name: groupNameFromMembers(memberKeys, members) }] : [];
+  });
+}
+
 /** Group title = product names joined with " + " (e.g. "Solar modules + Inverter"). */
 export function groupNameFromMembers(memberKeys, members) {
   const byKey = new Map((members || []).map((m) => [m.key, m]));
@@ -51,6 +80,12 @@ export function groupNameFromMembers(memberKeys, members) {
     .filter(Boolean);
   if (!labels.length) return 'Product group';
   return labels.join(' + ');
+}
+
+/** The group's item names, one entry per item (PDFs print them one per line). */
+export function groupMemberNames(memberKeys, members) {
+  const byKey = new Map((members || []).map((m) => [m.key, m]));
+  return (memberKeys || []).map((k) => byKey.get(k)?.shortLabel || byKey.get(k)?.label).filter(Boolean);
 }
 
 /** Resolve a group's display name from its members on the current design. */

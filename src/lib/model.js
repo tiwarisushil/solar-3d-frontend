@@ -623,10 +623,14 @@ function obstaclePolys(ctx) {
 }
 
 /** Can a rectangle (4 pts) host panels? Must sit on one roof section, clear of obstacles. */
-export function rectPlacement(rect, ctx, { ignoreId = null, inset = 0.05 } = {}) {
+export function rectPlacement(rect, ctx, { ignoreId = null, inset = 0.05, elevated = false } = {}) {
   const c = { x: (rect[0].x + rect[2].x) / 2, y: (rect[0].y + rect[2].y) / 2 };
   const sec = topSection(ctx.sections, c.x, c.y);
   if (!sec) return { ok: false, reason: 'Outside the roof' };
+  if (elevated) {
+    const spanned = spanningPlacement(rect, c, ctx, inset);
+    if (spanned) return spanned.ok ? othersClear(rect, ctx, ignoreId, spanned.section) : spanned;
+  }
   // a terrace keeps a walkway along the parapet; a pitched roof only needs a small margin from its edges;
   // a face measured by Google is already the area its panels fit in
   if (sec.google) inset = Math.min(inset, 0.02);
@@ -651,10 +655,45 @@ export function rectPlacement(rect, ctx, { ignoreId = null, inset = 0.05 } = {})
   }
   // measured faces sit side by side (their outlines may touch): only a drawn raised roof blocks
   for (const s of ctx.sections) if (s.id !== sec.id && !s.google && !sec.google && s.height > sec.height && polysOverlap(rect, s.poly)) return { ok: false, reason: 'Hits a raised roof' };
+  return othersClear(rect, ctx, ignoreId, sec);
+}
+
+/** Obstructions, trees and other arrays: checked for every base, whatever roof it stands on. */
+function othersClear(rect, ctx, ignoreId, sec) {
   for (const b of ctx.obstaclePolys) if (polysOverlap(rect, b)) return { ok: false, reason: 'Hits an obstruction' };
   for (const t of ctx.trees) if (circleHitsPoly(t, t.r * 0.6, rect)) return { ok: false, reason: 'Under a tree' };
   for (const o of ctx.fixed) if (o.id !== ignoreId && polysOverlap(rect, o.poly)) return { ok: false, reason: 'Overlaps another array' };
   return { ok: true, section: sec };
+}
+
+/**
+ * An elevated structure over more than one flat level (main roof + a stair room on it): its poles
+ * stand on whichever roof is under them, so it is fine as long as every corner is over a flat roof
+ * of the same building, inside that roof's margin. Returns null when the base is on one level or
+ * touches a sloped / measured roof, so the usual one-roof rules apply.
+ */
+function spanningPlacement(rect, c, ctx, inset) {
+  const flat = (s) => !s.frame && !s.google;
+  const under = (p) => ctx.sections.filter((s) => s.poly.length >= 3 && pointInPolygon(p, s.poly));
+  const touched = new Set([...rect, c].flatMap((p) => under(p)));
+  for (const s of ctx.sections) if (!touched.has(s) && polysOverlap(rect, s.poly)) touched.add(s);
+  if (touched.size < 2) return null;
+  const list = [...touched];
+  if (!list.every(flat)) return null;
+  const innerOf = (s) => {
+    const d = s.deck ? Math.min(inset, 0.15) : inset;
+    const key = `${s.id}:${d}`;
+    return ctx.insets.get(key) || ctx.insets.set(key, offsetPolygon(s.poly, d)).get(key);
+  };
+  // every corner over some roof, inside its margin
+  for (const p of rect) if (!list.some((s) => { const inner = innerOf(s); return inner.length >= 3 && pointInPolygon(p, inner); })) return { ok: false, reason: 'Crosses the parapet' };
+  // a roof corner inside the base must have another roof under it (a stair room at the building's edge)
+  for (const s of list) {
+    for (const v of innerOf(s)) {
+      if (pointInPolygon(v, rect) && !list.some((o) => o !== s && pointInPolygon(v, o.poly))) return { ok: false, reason: 'Crosses the parapet' };
+    }
+  }
+  return { ok: true, section: topSection(ctx.sections, c.x, c.y) };
 }
 
 function fillZone(zone, ctx) {
@@ -795,14 +834,14 @@ function expandTable(t, ctx) {
       const x = t.x + c.x * u + f.x * v;
       const y = t.y + c.y * u + f.y * v;
       const ground = roofHeightAt(sections, x, y);
-      legs.push({ x, y, base: ground, h: Math.max(0.05, base + t.frontLeg + sl * sin - ground) });
+      legs.push({ x, y, base: ground, h: Math.max(0.05, base + t.frontLeg + sl * sin - ground), on: topSection(sections, x, y)?.id || null });
     }
     for (const sl of joins) {
       const v = s.depth / 2 - sl * cos;
       const x = t.x + c.x * u + f.x * v;
       const y = t.y + c.y * u + f.y * v;
       const ground = roofHeightAt(sections, x, y);
-      midLegs.push({ x, y, sl, base: ground, h: Math.max(0.05, base + t.frontLeg + sl * sin - ground) });
+      midLegs.push({ x, y, sl, base: ground, h: Math.max(0.05, base + t.frontLeg + sl * sin - ground), on: topSection(sections, x, y)?.id || null });
     }
   }
   // the pathways as strips on the panel plane: plan outline, 3D corners, and their size
@@ -863,7 +902,7 @@ export function previewArray(obj, design) {
   const { ctx, spec, sections } = design || {};
   if (!ctx || !spec || !sections) return null;
   const t = posedArray(obj, sections, spec);
-  const placement = rectPlacement(tableFootprint(t, spec), ctx, { ignoreId: t.id, inset: 0.05 });
+  const placement = rectPlacement(tableFootprint(t, spec), ctx, { ignoreId: t.id, inset: 0.05, elevated: !t.flush });
   return { ...expandTable(t, ctx), valid: placement.ok, reason: placement.reason };
 }
 
@@ -896,7 +935,7 @@ export function buildDesign({ sections: rawSections, objects, config, lat, spec:
   ctx.fixed = manual.map(({ t }) => ({ id: t.id, poly: tableFootprint(t, spec) }));
   const tables = [];
   for (const { o, t } of manual) {
-    const placement = rectPlacement(tableFootprint(t, spec), ctx, { ignoreId: t.id, inset: 0.05 });
+    const placement = rectPlacement(tableFootprint(t, spec), ctx, { ignoreId: t.id, inset: 0.05, elevated: !t.flush });
     let hit = expandTableCache.get(o);
     if (!hit || hit.sig !== layoutSig) {
       hit = { sig: layoutSig, out: expandTable(t, ctx) };

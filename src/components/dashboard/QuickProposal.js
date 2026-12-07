@@ -8,7 +8,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/energy';
 import { normalizeCatalog } from '@/lib/catalog';
-import { pricingFromQuote } from '@/lib/pricing';
+import { pricingFromQuote, quoteProductLines } from '@/lib/pricing';
+import { quotePricingGroups, quotePricingMembers } from '@/lib/pricingGroups';
 import { toDateInput, validUntilInput } from '@/lib/validity';
 import { generateQuotePdf } from '@/lib/pdf';
 import { QUOTE_PDF_PAGES } from '@/lib/pdfPages';
@@ -24,13 +25,14 @@ import ChargePicker, { emptyInstallationCharge } from './ChargePicker';
 import ClientChangeRequestPanel from './ClientChangeRequestPanel';
 import ShareModal from './ShareModal';
 import { ProposalGstModeToggle } from '../proposal/ProposalGstControls';
+import ProductPricing from '../steps/PricingGroups';
 import { DESIGN_STATUSES } from './shared';
 import { netAfterSubsidy, subsidyOf } from '@/lib/subsidy';
 import { defaultTaxRate, taxName } from '@/lib/tax';
 import { buildItems } from '@/lib/estimateToQuote';
 
 // a new quote starts at the company's usual tax rate
-const emptyQuote = () => ({ pricingMode: 'package', packageId: '', packagePrice: 0, packageGstPercent: defaultTaxRate(), bundle: [], materials: {}, extraItems: [], system: { ...DEFAULT_SYSTEM }, items: [], withGst: true, gstPercent: defaultTaxRate(), discount: 0, discountIsPercent: false, floorPlacement: 0, floorCost: 0, outlookYears: 10, installationCharges: [] });
+const emptyQuote = () => ({ pricingMode: 'package', packageId: '', packagePrice: 0, packageGstPercent: defaultTaxRate(), bundle: [], materials: {}, extraItems: [], productPricingMode: 'separate', pricingGroups: [], system: { ...DEFAULT_SYSTEM }, items: [], withGst: true, gstPercent: defaultTaxRate(), discount: 0, discountIsPercent: false, floorPlacement: 0, floorCost: 0, outlookYears: 10, installationCharges: [] });
 const FLOORS = ['Ground floor', '1st floor', '2nd floor', '3rd floor', '4th floor', '5th floor+'];
 const num = (v) => Math.max(0, Number(v) || 0);
 const selectCls = 'h-9 w-full rounded-md border border-slate-300 bg-white px-2 text-xs';
@@ -84,7 +86,9 @@ function Editor({ designId }) {
     setSave('saving');
     setQuote((q) => {
       const next = { ...q, ...patch };
-      return { ...next, items: buildItems(next, packages) };
+      // Early quick proposals could store product lines directly in items.
+      const useSavedItems = q.pricingMode === 'custom' && next.pricingMode === 'custom' && !patch.materials && !Object.keys(q.materials || {}).length;
+      return { ...next, items: useSavedItems ? q.items : buildItems(next, packages) };
     });
   };
   const groups = useMemo(() => (categories || []).map((c) => ({ ...c, products: (products || []).filter((p) => p.category === c.id || p.category?.id === c.id) })).filter((c) => c.products.length), [categories, products]);
@@ -116,6 +120,16 @@ function Editor({ designId }) {
     setMaterial(cat, p ? { productId, name: p.name || [p.brand, p.model].filter(Boolean).join(' '), detail: [p.brand, p.model].filter(Boolean).join(' '), category: cat.name, hsn: p.hsnCode || '', panel: p.type === 'panels' || cat.type === 'panels' ? { brand: p.brand, model: p.model, watts: Number(p.watts) || wattsFrom(p.model, p.name), length: p.length, width: p.width, warrantyYears: p.warrantyMonths != null ? Math.floor(p.warrantyMonths / 12) : p.warrantyYears, manufactureYear: p.manufactureYear } : undefined, unit: p.unit || 'Nos', qty: quote.materials[cat.id]?.qty || 1, price: num(p.price), gstPercent: quote.materials[cat.id]?.gstPercent ?? (num(p.gstPercent) || num(quote.gstPercent) || 18) } : { productId: '' });
   };
   const patchExtra = (i, patch) => change({ extraItems: quote.extraItems.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+  const removeExtra = (index) => change({
+    extraItems: quote.extraItems.filter((_, i) => i !== index),
+    pricingGroups: (quote.pricingGroups || []).map((group) => ({
+      ...group,
+      memberKeys: group.memberKeys.filter((key) => key !== `extra:${index}`).map((key) => {
+        const i = Number(key.slice('extra:'.length));
+        return key.startsWith('extra:') && i > index ? `extra:${i - 1}` : key;
+      }),
+    })),
+  });
   const pickExtra = (i, value) => {
     if (value === '__custom') return patchExtra(i, { productId: '', custom: true });
     const cat = groups.find((g) => g.products.some((p) => p.id === value));
@@ -187,6 +201,10 @@ function Editor({ designId }) {
 
   if (loading || !quote) return error ? <Alert>{error}</Alert> : <LoadingBlock />;
   const client = design.client || {};
+  const pricingMembers = quotePricingMembers(quote);
+  const pricingGroups = quotePricingGroups(quote, pricingMembers);
+  const groupedKeys = new Set(pricingGroups.flatMap((group) => group.memberKeys));
+  const floorPrice = num(quote.floorCost) > 0 && <div className="flex justify-between"><span className="text-slate-600">Floor placement</span><b>{money(num(quote.floorCost))}</b></div>;
 
   return (
     <div className="h-dvh overflow-y-auto bg-slate-50"><div className="mx-auto max-w-6xl p-4 pb-16 sm:p-6">
@@ -260,7 +278,7 @@ function Editor({ designId }) {
                   const m = quote.materials[cat.id] || {};
                   return (
                     <div key={cat.id} className="rounded-lg border border-slate-200 p-3">
-                      <div className="mb-1 flex justify-between text-xs font-medium text-slate-700"><span>{cat.name}</span>{m.productId && <span className="font-semibold text-slate-900">{money(num(m.qty) * num(m.price))}</span>}</div>
+                      <div className="mb-1 flex justify-between text-xs font-medium text-slate-700"><span>{cat.name}</span>{m.productId && <span className="font-semibold text-slate-900">{groupedKeys.has(`material:${cat.id}`) ? 'Included' : money(num(m.qty) * num(m.price))}</span>}</div>
                       <select className={selectCls} value={m.productId || ''} onChange={(e) => chooseMaterial(cat, e.target.value)}>
                         <option value="">Not included</option>
                         {cat.products.map((p) => <option key={p.id} value={p.id}>{p.name || [p.brand, p.model].filter(Boolean).join(' ')} ({money(p.price)}{p.unit ? `/${p.unit}` : ''})</option>)}
@@ -310,7 +328,8 @@ function Editor({ designId }) {
                           </select>
                           {(it.custom || (!it.productId && it.name)) && <Input maxLength={160} value={it.name} onValue={(v) => patchExtra(i, { name: v, custom: true })} placeholder="Product name" className="w-full" />}
                         </div>
-                        <button type="button" aria-label="Remove" onClick={() => change({ extraItems: quote.extraItems.filter((_, j) => j !== i) })} className="grid h-9 w-8 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"><X className="h-4 w-4" /></button>
+                        {groupedKeys.has(`extra:${i}`) && <span className="self-center text-xs font-semibold text-slate-700">Included</span>}
+                        <button type="button" aria-label="Remove" onClick={() => removeExtra(i)} className="grid h-9 w-8 shrink-0 place-items-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"><X className="h-4 w-4" /></button>
                       </div>
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                         <label className="text-[11px] text-slate-600">Qty<NumField min={0} step="any" value={it.qty} onValue={(v) => patchExtra(i, { qty: v })} className={inputCls} /></label>
@@ -324,6 +343,9 @@ function Editor({ designId }) {
                 </div>
               )}
             </div>
+            {quote.pricingMode === 'custom' && (
+              <ProductPricing mode={quote.productPricingMode} groups={quote.pricingGroups} members={pricingMembers} money={money} readOnly={readOnly} onChange={change} />
+            )}
             <div className="border-t border-slate-200 pt-5">
               <p className="mb-2 text-xs font-medium text-slate-700">Installation & services</p>
               <p className="mb-2 text-[11px] text-slate-500">Pick from your charge catalog or enter a custom service. Price before {taxName()}; {defaultTaxRate()}% {taxName()} by default.</p>
@@ -351,9 +373,20 @@ function Editor({ designId }) {
 
         <Card className="h-fit space-y-2 p-5 text-sm lg:sticky lg:top-6">
           <h2 className="text-sm font-semibold text-slate-900">Price</h2>
-          <div className="flex justify-between"><span className="text-slate-600">{quote.pricingMode === 'package' ? 'Package' : 'Materials'}</span><b>{money(totals.materialTotal)}</b></div>
-          {num(quote.floorCost) > 0 && <div className="flex justify-between"><span className="text-slate-600">Floor placement</span><b>{money(num(quote.floorCost))}</b></div>}
-          {(quote.extraItems || []).filter((c) => c.name).map((c, i) => <div key={i} className="flex justify-between"><span className="text-slate-600">{c.name}</span><b>{money(num(c.qty) * num(c.price))}</b></div>)}
+          {pricingGroups.length ? (
+            <>
+              {quoteProductLines(quote, pricingGroups).map((line, i) => (
+                <div key={i} className="flex justify-between gap-2"><span className="text-slate-600">{line.name}</span><b className="shrink-0">{money(line.amount)}</b></div>
+              ))}
+              {floorPrice}
+            </>
+          ) : (
+            <>
+              <div className="flex justify-between"><span className="text-slate-600">{quote.pricingMode === 'package' ? 'Package' : 'Materials'}</span><b>{money(totals.materialTotal)}</b></div>
+              {floorPrice}
+              {(quote.extraItems || []).filter((c) => c.name).map((c, i) => <div key={i} className="flex justify-between"><span className="text-slate-600">{c.name}</span><b>{money(num(c.qty) * num(c.price))}</b></div>)}
+            </>
+          )}
           {(quote.installationCharges || []).filter((c) => c.name).map((c, i) => <div key={i} className="flex justify-between"><span className="text-slate-600">{c.name}</span><b>{money(c.price)}</b></div>)}
           <div className="flex justify-between border-t border-slate-200 pt-2"><span className="font-semibold">Subtotal</span><b>{money(totals.subtotal)}</b></div>
           <div className="grid grid-cols-2 gap-2">

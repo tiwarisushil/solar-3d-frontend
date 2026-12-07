@@ -3,7 +3,9 @@
 // a catalog product becomes that category's material (one per category, as the proposal editor has it) and every
 // other line — packages, services, typed lines, a second product of a category — becomes an extra item.
 import { api } from './api.js';
+import { DEFAULT_ESTIMATE_GST, estimatePricingMembers } from './estimation.js';
 import { pricingFromQuote } from './pricing.js';
+import { isCombinedPricing, resolvePricingGroups } from './pricingGroups.js';
 import { DEFAULT_SYSTEM, wattsFrom } from './quoteModel.js';
 import { defaultTaxRate } from './tax.js';
 
@@ -17,7 +19,7 @@ export function buildItems(q, packages) {
     const price = pkg ? num(pkg.price) : num(q.packagePrice);
     return [{ kind: 'package', refId: q.packageId, name: pkg?.name || 'Solar package', detail: [pkg?.kw ? `${pkg.kw} kW` : '', pkg?.description].filter(Boolean).join(' · '), unit: 'Set', qty: 1, kw: Number(pkg?.kw) || 0, price, gstPercent: num(q.packageGstPercent) || num(q.gstPercent) || 18, bundle: q.bundle || [] }];
   }
-  return Object.values(q.materials || {}).filter((m) => m.productId).map((m) => ({ kind: 'product', refId: m.productId, name: m.name, detail: m.detail, category: m.category, panel: m.panel, unit: m.unit, qty: num(m.qty), price: num(m.price), hsn: m.hsn, gstPercent: num(m.gstPercent) || num(q.gstPercent) || 18 }));
+  return Object.entries(q.materials || {}).filter(([, m]) => m.productId).map(([categoryId, m]) => ({ kind: 'product', refId: m.productId, name: m.name, detail: m.detail, category: m.category, categoryId, panel: m.panel, unit: m.unit, qty: num(m.qty), price: num(m.price), hsn: m.hsn, gstPercent: num(m.gstPercent ?? q.gstPercent ?? 18) }));
 }
 
 /** The quote (`design.data.quote`) of a quick proposal that says what the estimate says. */
@@ -27,6 +29,7 @@ export function quoteFromEstimate(estimate, { products = [], categories = [] } =
   const catOf = (p) => (categories || []).find((c) => String(c.id) === String(p.category?.id || p.category));
   const materials = {};
   const extraItems = [];
+  const memberKeys = new Map();
   for (const l of estimate.lines || []) {
     if (!String(l.name || '').trim()) continue;
     const gstPercent = l.gstPercent ?? rate;
@@ -46,11 +49,19 @@ export function quoteFromEstimate(estimate, { products = [], categories = [] } =
         price: num(l.rate),
         gstPercent,
       };
+      memberKeys.set(l.key, `material:${cat.id}`);
     } else {
+      memberKeys.set(l.key, `extra:${extraItems.length}`);
       extraItems.push({ name: l.name, detail: String(l.detail || '').slice(0, 300), qty: num(l.qty), unit: l.unit || 'Nos', price: num(l.rate), gstPercent, hsn: l.hsn || '' });
     }
   }
-  const quote = { pricingMode: 'custom', packageId: '', packagePrice: 0, packageGstPercent: rate, bundle: [], materials, extraItems, system: { ...DEFAULT_SYSTEM }, items: [], withGst: estimate.withGst !== false, gstPercent: rate, discount: 0, discountIsPercent: false, floorPlacement: 0, floorCost: 0, outlookYears: 10, installationCharges: [] };
+  const productPricingMode = isCombinedPricing(estimate) ? 'combined' : 'separate';
+  const pricingGroups = resolvePricingGroups(estimate.pricingGroups, estimatePricingMembers(estimate.lines)).map((group) => ({
+    ...group,
+    memberKeys: group.memberKeys.map((key) => memberKeys.get(key)),
+    gstPercent: group.gstPercent ?? DEFAULT_ESTIMATE_GST,
+  }));
+  const quote = { pricingMode: 'custom', productPricingMode, pricingGroups, packageId: '', packagePrice: 0, packageGstPercent: rate, bundle: [], materials, extraItems, system: { ...DEFAULT_SYSTEM }, items: [], withGst: estimate.withGst !== false, gstPercent: rate, discount: 0, discountIsPercent: false, floorPlacement: 0, floorCost: 0, outlookYears: 10, installationCharges: [] };
   return { ...quote, items: buildItems(quote, []) };
 }
 

@@ -1,7 +1,7 @@
 // Every line of the proposal's price table ("Bill of materials" in the PDF), worked out once so the
 // Products step can show the same list the PDF prints. `amount` is a number for priced lines, null for items included in another line's price.
 import { capFirst } from './catalog.js';
-import { groupNameFromMembers, pricedMemberCatalog } from './pricingGroups.js';
+import { groupMemberNames, groupNameFromMembers, pricedMemberCatalog } from './pricingGroups.js';
 import { currentTax } from './tax.js';
 
 /** Rows in print order: { key, group, order, item, spec, qty, unit, amount }. */
@@ -29,6 +29,7 @@ export function proposalBomRows(design) {
         const name = groupNameFromMembers(g.memberKeys, catalog);
         // empty group → no "Combined pricing" section heading in the PDF
         add('', 0, name, '', 1, 'set', g.price);
+        rows[rows.length - 1].names = groupMemberNames(g.memberKeys, catalog);
       }
     }
     if (!skip('modules')) {

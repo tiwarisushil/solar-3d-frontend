@@ -15,7 +15,8 @@ import { QUOTE_FINANCE, computeQuoteSystem, monthlyOutlook } from './quoteModel.
 import { shareForPdf } from './share.js';
 import { validUntilText } from './validity.js';
 import { formatMoney, formatNumber } from './energy.js';
-import { pricingFromQuote } from './pricing.js';
+import { pricingFromQuote, quoteProductLines } from './pricing.js';
+import { groupMemberNames, quotePricingGroups, quotePricingMembers } from './pricingGroups.js';
 import { compassLabel } from './geo.js';
 import { blockOutline, PATH_COLORS, ridgeSegment, roofShapeLabel } from './model.js';
 import { drawRichText, richTextIsEmpty } from './pdfRichText.js';
@@ -749,7 +750,10 @@ export async function generatePdf({ design, project, place, finance, snapshot, c
     group: x.group,
     order: x.order,
     cells: combinedBom
-      ? [x.item, x.amount == null ? 'Included' : money(x.amount)]
+      ? x.names?.length
+        // a combined group: one item per line, the price level with the last one
+        ? [x.names.join('\n'), { content: x.amount == null ? 'Included' : money(x.amount), styles: { valign: 'bottom' } }]
+        : [x.item, x.amount == null ? 'Included' : money(x.amount)]
       : [x.item, x.spec, x.qty, x.unit, x.amount == null ? 'Included' : money(x.amount)],
   }));
 
@@ -1058,26 +1062,40 @@ export async function generateQuotePdf({ quote, name = '', company = {}, client 
   if (want('price')) {
   y = newPage(doc, r, 'Price & acceptance');
   y = section(doc, r, `Price summary (${currency})`, y);
+  const groups = quotePricingGroups(quote);
   const body = [];
-  for (const it of items) {
-    // package: list what is bundled with "-" against it, then the package price (as in the 3D proposal)
-    for (const b of it.bundle || []) body.push([b.name, [b.detail, b.qty && `Qty: ${b.qty} ${b.unit || ''}`.trim()].filter(Boolean).join(' · ') || 'Included in package', '', '-', '-']);
-    body.push([it.category || it.name, it.category ? [it.name, it.detail].filter(Boolean).join(' · ') : it.detail || (it.kind === 'package' ? 'Complete package' : ''), `${formatNumber(it.qty, 2)} ${it.unit || ''}`.trim(), money(it.price), money((Number(it.qty) || 0) * (Number(it.price) || 0))]);
-  }
-  if (floorCost > 0) body.push(['Floor placement', `Floor ${quote.floorPlacement} installation surcharge`, '', '', money(floorCost)]);
-  for (const c of charges) body.push([c.name, 'Installation charge', '', '', money(c.price)]);
-  for (const it of quote.extraItems || []) {
-    if (!it?.name) continue;
-    body.push([it.name, it.detail || 'Additional item', `${formatNumber(it.qty, 2)} ${it.unit || ''}`.trim(), money(it.price), money((Number(it.qty) || 0) * (Number(it.price) || 0))]);
+  if (groups.length) {
+    // group lines come first, in group order: list each group's items one per line, price level with the last
+    const members = quotePricingMembers(quote);
+    quoteProductLines(quote, groups).forEach((line, i) => {
+      const names = i < groups.length ? groupMemberNames(groups[i].memberKeys, members) : [];
+      body.push(names.length ? [names.join('\n'), { content: money(line.amount), styles: { valign: 'bottom' } }] : [line.name, money(line.amount)]);
+    });
+    if (floorCost > 0) body.push(['Floor placement', money(floorCost)]);
+    for (const c of charges) body.push([c.name, money(c.price)]);
+  } else {
+    for (const it of items) {
+      // List the bundled items and then the package price.
+      for (const b of it.bundle || []) body.push([b.name, [b.detail, b.qty && `Qty: ${b.qty} ${b.unit || ''}`.trim()].filter(Boolean).join(' · ') || 'Included in package', '', '-', '-']);
+      body.push([it.category || it.name, it.category ? [it.name, it.detail].filter(Boolean).join(' · ') : it.detail || (it.kind === 'package' ? 'Complete package' : ''), `${formatNumber(it.qty, 2)} ${it.unit || ''}`.trim(), money(it.price), money((Number(it.qty) || 0) * (Number(it.price) || 0))]);
+    }
+    if (floorCost > 0) body.push(['Floor placement', `Floor ${quote.floorPlacement} installation surcharge`, '', '', money(floorCost)]);
+    for (const c of charges) body.push([c.name, 'Installation charge', '', '', money(c.price)]);
+    for (const it of quote.extraItems || []) {
+      if (!it?.name) continue;
+      body.push([it.name, it.detail || 'Additional item', `${formatNumber(it.qty, 2)} ${it.unit || ''}`.trim(), money(it.price), money((Number(it.qty) || 0) * (Number(it.price) || 0))]);
+    }
   }
 
   autoTable(doc, {
     ...table(),
     startY: y,
-    head: [['Item', 'Description', 'Qty', 'Rate', 'Amount']],
+    head: [groups.length ? ['Item', 'Amount'] : ['Item', 'Description', 'Qty', 'Rate', 'Amount']],
     body,
-    ...numeric(2, 3, 4),
-    columnStyles: { 0: { cellWidth: 42, fontStyle: 'bold', textColor: INK }, 2: { halign: 'right', cellWidth: 22 }, 3: { halign: 'right', cellWidth: 26 }, 4: { halign: 'right', cellWidth: 28 } },
+    ...(groups.length ? numeric(1) : numeric(2, 3, 4)),
+    columnStyles: groups.length
+      ? { 0: { cellWidth: CW - 40, fontStyle: 'bold', textColor: INK }, 1: { halign: 'right', cellWidth: 40 } }
+      : { 0: { cellWidth: 42, fontStyle: 'bold', textColor: INK }, 2: { halign: 'right', cellWidth: 22 }, 3: { halign: 'right', cellWidth: 26 }, 4: { halign: 'right', cellWidth: 28 } },
   });
   y = doc.lastAutoTable.finalY + 3;
 

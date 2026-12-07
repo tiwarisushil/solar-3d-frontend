@@ -17,13 +17,13 @@ const { INK, BODY, LINE, SOFT } = pdfKit.colors;
 const { context, letterhead, label, party, pageFooter } = documentParts;
 const FOOTER_SPACE = 22;
 
-/** `estimate`: { client: {name, phone, email, address}, date, withGst, lines, notes } */
+/** Export the estimate using the same pricing and tax calculation as the editor. */
 export async function buildEstimatePdfBlob({ estimate, company = {}, currency = 'INR' }) {
   const { client = {}, withGst, lines = [], notes = '' } = estimate;
   const date = estimate.date ? new Date(`${estimate.date}T12:00:00`) : new Date();
   const brand = await loadBranding(company);
   const { company: co, money } = context(company, client, currency);
-  const t = estimateTotals(lines, withGst);
+  const t = estimateTotals(lines, withGst, estimate);
 
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   doc.setProperties({ title: `Estimate${client.name ? ` — ${client.name}` : ''}`, author: co.name, subject: 'Price estimate', creator: co.name });
@@ -36,8 +36,11 @@ export async function buildEstimatePdfBlob({ estimate, company = {}, currency = 
   y = Math.max(a, b) + 6;
 
   label(doc, 'Items', M, y, brand);
-  const head = ['#', 'Description', 'Qty', 'Rate', ...(withGst ? [currentTax().label] : []), 'Amount'];
-  const right = withGst ? [2, 3, 4, 5] : [2, 3, 4];
+  const combined = t.groups.length > 0;
+  const lineName = new Map(lines.map((l) => [l.key, l.name?.trim()]));
+  const groupItemNames = (groupId) => (t.groups.find((g) => g.id === groupId)?.memberKeys || []).map((k) => lineName.get(k)).filter(Boolean);
+  const head = combined ? ['#', 'Description', 'Amount'] : ['#', 'Description', 'Qty', 'Rate', ...(withGst ? [currentTax().label] : []), 'Amount'];
+  const right = combined ? [2] : withGst ? [2, 3, 4, 5] : [2, 3, 4];
   autoTable(doc, {
     startY: y + 3,
     theme: 'plain',
@@ -49,15 +52,17 @@ export async function buildEstimatePdfBlob({ estimate, company = {}, currency = 
     head: [head],
     body: t.rows.map((r, i) => [
       String(i + 1),
-      [r.name, r.detail, r.hsn && `HSN/SAC: ${r.hsn}`].filter(Boolean).join('\n'),
-      `${r.qty} ${r.unit || ''}`.trim(),
-      money(r.rate),
-      ...(withGst ? [`${r.gstRate}%`] : []),
+      r.kind === 'group'
+        ? groupItemNames(r.key).join('\n') || r.name
+        : [r.name, r.detail, r.hsn && `HSN/SAC: ${r.hsn}`].filter(Boolean).join('\n'),
+      ...(!combined ? [`${r.qty} ${r.unit || ''}`.trim(), money(r.rate), ...(withGst ? [`${r.gstRate}%`] : [])] : []),
       money(withGst ? r.total : r.amount),
     ]),
-    columnStyles: { 0: { cellWidth: 11, halign: 'center', cellPadding: { top: 2.4, bottom: 2.4, left: 1, right: 1 } }, 2: { cellWidth: 22 }, ...(withGst ? { 4: { cellWidth: 14 } } : {}) },
+    columnStyles: { 0: { cellWidth: 11, halign: 'center', cellPadding: { top: 2.4, bottom: 2.4, left: 1, right: 1 } }, 2: { cellWidth: combined ? 40 : 22 }, ...(!combined && withGst ? { 4: { cellWidth: 14 } } : {}) },
     didParseCell: (d) => {
       if (right.includes(d.column.index)) d.cell.styles.halign = 'right';
+      // a combined group lists one item per line; its price sits level with the last item
+      if (d.section === 'body' && t.rows[d.row.index]?.kind === 'group' && d.column.index !== 1) d.cell.styles.valign = 'bottom';
     },
   });
   y = doc.lastAutoTable.finalY + 8;

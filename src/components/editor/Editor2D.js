@@ -46,12 +46,16 @@ function addFlatDeck(s, key, points) {
   s.set({ pendingKey: null, pendingBlock: null });
 }
 
+const ANGLE_SNAP = false;
+
 function snapPoint(raw, pts, scale) {
   const tol = 12 / scale;
   if (pts.length >= 3 && dist(raw, pts[0]) < tol) return { p: pts[0], close: true, guides: [] };
   let p = raw;
   const guides = [];
-  if (pts.length >= 2) {
+  // the point goes exactly where it is clicked: no pull to right angles or to the first point's lines
+  // (that "magnet" kept exact, slanted outlines from being drawn). Set ANGLE_SNAP to bring it back.
+  if (ANGLE_SNAP && pts.length >= 2) {
     const a = pts[pts.length - 2];
     const b = pts[pts.length - 1];
     const base = Math.atan2(b.y - a.y, b.x - a.x);

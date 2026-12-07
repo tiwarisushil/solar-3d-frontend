@@ -1,6 +1,6 @@
 // The price breakdown saved with every proposal (design.summary.pricing). Bills and the invoice are built from it.
 import { computeGst } from './energy.js';
-import { groupNameFromMembers, pricedMemberCatalog } from './pricingGroups.js';
+import { groupNameFromMembers, pricedMemberCatalog, quoteMaterialKey, quotePricingGroups } from './pricingGroups.js';
 import { defaultTaxRate } from './tax.js';
 
 const n = (v) => Number(v) || 0;
@@ -321,13 +321,19 @@ function quoteItemLines(it, defGst) {
   }];
 }
 
-/** A proposal without a 3D design. */
-export function pricingFromQuote(quote) {
-  const defGst = n(quote.gstPercent) || defaultTaxRate(); // no rate of its own: the company's
-  const isPackage = quote.pricingMode === 'package';
-  const lines = (quote.items || []).flatMap((it) => quoteItemLines(it, defGst));
-  for (const it of quote.extraItems || []) {
-    if (!it?.name) continue;
+/** Product lines before discount and tax, shared by quote totals and the PDF. */
+export function quoteProductLines(quote, groups = quotePricingGroups(quote)) {
+  const defGst = n(quote.gstPercent) || defaultTaxRate();
+  const groupedKeys = new Set(groups.flatMap((g) => g.memberKeys));
+  const lines = groups.map((g) => ({
+    name: g.name, detail: 'Combined products', qty: 1, unit: 'Set', rate: g.price,
+    amount: g.price, gstPercent: g.gstPercent ?? defGst,
+  }));
+  (quote.items || []).forEach((it, i) => {
+    if (!groupedKeys.has(quoteMaterialKey(it, i))) lines.push(...quoteItemLines(it, defGst));
+  });
+  (quote.extraItems || []).forEach((it, i) => {
+    if (!it?.name || groupedKeys.has(`extra:${i}`)) return;
     lines.push({
       name: it.name,
       detail: it.detail || '',
@@ -338,9 +344,14 @@ export function pricingFromQuote(quote) {
       amount: n(it.qty) * n(it.price),
       gstPercent: it.gstPercent ?? defGst,
     });
-  }
+  });
+  return lines;
+}
+
+/** A proposal without a 3D design. */
+export function pricingFromQuote(quote) {
   return buildPricing({
-    lines,
+    lines: quoteProductLines(quote),
     floorPlacement: quote.floorPlacement,
     floorCost: quote.floorCost,
     charges: quote.installationCharges,
@@ -349,8 +360,8 @@ export function pricingFromQuote(quote) {
     discount: quote.discount,
     discountIsPercent: quote.discountIsPercent,
     discountRemark: quote.discountRemark,
-    defaultGstPercent: defGst,
-    withGst: isPackage ? true : quote.withGst !== false,
+    defaultGstPercent: n(quote.gstPercent) || defaultTaxRate(),
+    withGst: quote.pricingMode === 'package' || quote.withGst !== false,
   });
 }
 

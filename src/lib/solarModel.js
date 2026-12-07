@@ -8,7 +8,6 @@ import { useEffect } from 'react';
 import { edges, ensureCCW } from './geometry.js';
 import { edgeOutwardAz, toLocal } from './geo.js';
 import { buildingAzimuth, newId, normSection } from './model.js';
-import { squareUp } from './squareUp.js';
 import { useStore } from './store.js';
 
 /** The roofs marked on the map, one outline per building (older designs kept a single `roofArea`). */
@@ -112,7 +111,8 @@ export function sectionsFromOutlines(outlines = []) {
   const list = (outlines || []).filter((o) => o?.length >= 3);
   const buildings = list.map((_, i) => ({ id: `b${i + 1}`, name: `Building ${i + 1}` }));
   const sections = list.map((o, i) => {
-    const points = ensureCCW(squareUp(ensureCCW(o), 25));
+    // the outline exactly as marked on the map (walls are no longer pulled square)
+    const points = ensureCCW(o);
     const base = { id: newId('r'), name: 'Roof', building: buildings[i].id, fromMap: true, points, parapetT: 0.23, auto: { flatH: FLOOR_H, wallH: FLOOR_H, pitch: 25, floors: 1 } };
     return restyleRoof({ ...base, roofType: 'flat', height: FLOOR_H }, 'flat');
   });

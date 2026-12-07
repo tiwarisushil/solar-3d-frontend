@@ -3,7 +3,10 @@
 // Panel groups: each group is an independent block of panels with its own tilt, height, size.
 
 import { ChevronDown, Columns3, Compass, Copy, Eraser, Footprints, Grid2x2, Plus, Rows3, Sparkles, Trash2 } from 'lucide-react';
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Modal } from '../kit';
+import PoleHeights, { UnitSwitch } from './PoleHeights';
 import { sideName } from '@/lib/geo';
 import { addBaseOnRoof, baseLabel, clearBases, plantBases, withinPackage } from '@/lib/autofill';
 import { baseFit, baseFor, isBase, MAX_SUPPORTS, midSupports, newId, PATH_COLORS, PATH_WIDTH } from '@/lib/model';
@@ -45,9 +48,28 @@ export default function GroupList({ design }) {
     bySide.get(key).push([g, i]);
   });
   const panelsOn = (g) => (g.planted === false ? 0 : (design.tables.find((x) => x.source === g.id)?.modules.length ?? 0));
+  // the base whose column heights are shown in the pop-up (by table id, so it stays live while editing)
+  const [polesOf, setPolesOf] = useState('');
+  const [poleUnit, setPoleUnit] = useState('m');
+  const polesTable = polesOf && design.tables.find((x) => x.id === polesOf);
+  const polesName = polesTable && groups.find((g) => g.id === polesTable.source);
 
   return (
     <div className="space-y-2">
+      {/* rendered on <body>: the sidebar would otherwise hold the pop-up inside itself instead of the screen's centre */}
+      {polesTable && createPortal(
+        <Modal
+          open
+          size="xl"
+          onClose={() => setPolesOf('')}
+          title={`Column heights${polesName ? ` · ${polesName.name || `Base ${groups.indexOf(polesName) + 1}`}` : ''}`}
+          description="The height of every column (pole) under this base."
+          headerAction={<UnitSwitch value={poleUnit} onChange={setPoleUnit} />}
+        >
+          <PoleHeights table={polesTable} sections={design.sections} unit={poleUnit} className="text-sm" />
+        </Modal>,
+        document.body,
+      )}
       {order.map((key) => {
         const list = bySide.get(key);
         const n = list.reduce((a, [g]) => a + panelsOn(g), 0);
@@ -147,7 +169,11 @@ export default function GroupList({ design }) {
                     <div className="mt-1 text-xs font-semibold text-slate-800">Pole heights</div>
                     <div className="flex items-center gap-3">
                       <PoleHeightsIcon className="h-9 w-12 shrink-0" />
-                      <div className="text-xs text-slate-500">Tilt <b className="text-slate-800">{t ? t.tilt.toFixed(1) : g.tilt}°</b> · {t ? t.legs.length + (t.midLegs?.length || 0) : 0} columns{g.heightMode === 'heights' && backShown < g.frontLeg ? ' · back lower than front' : ''}</div>
+                      <div className="text-xs text-slate-500">Tilt <b className="text-slate-800">{t ? t.tilt.toFixed(1) : g.tilt}°</b> · {t?.legs.length ? (
+                        <button type="button" onClick={() => setPolesOf(t.id)} title="See the height of each column" className="font-medium text-brand underline decoration-dotted underline-offset-2 hover:text-brand-ink">
+                          {t.legs.length + (t.midLegs?.length || 0)} columns
+                        </button>
+                      ) : '0 columns'}{g.heightMode === 'heights' && backShown < g.frontLeg ? ' · back lower than front' : ''}</div>
                     </div>
                     <Adjust label={<><span className="rounded bg-slate-800 px-1 text-[10px] font-bold text-white">F</span> Front pole · {(g.frontLeg * FT).toFixed(1)} ft</>} value={g.frontLeg} min={0.2} max={4} step={0.05} suffix="m" onChange={(frontLeg) => u({ frontLeg, backLeg: backShown, heightMode: 'heights' })} />
                     <Adjust label={<><span className="rounded bg-slate-800 px-1 text-[10px] font-bold text-white">B</span> Back pole · {(backShown * FT).toFixed(1)} ft</>} value={backShown} min={0.2} max={6} step={0.05} suffix="m" onChange={(backLeg) => u({ backLeg, heightMode: 'heights' })} />

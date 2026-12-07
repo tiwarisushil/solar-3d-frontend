@@ -29,12 +29,12 @@ import BuildingBreakdown from './BuildingBreakdown';
 import { catalogMaterialLineTotal } from '@/lib/pricing';
 import { GstSummary } from './GstSummary';
 import ChargePicker from '../dashboard/ChargePicker';
-import PricingGroups from './PricingGroups';
+import ProductPricing from './PricingGroups';
 import { api } from '@/lib/api';
 import { validUntilInput } from '@/lib/validity';
 import { NumField, Toggle, toast } from '../kit';
 import { defaultTaxRate, taxName } from '@/lib/tax';
-import { emptyPricingGroup } from '@/lib/pricingGroups';
+import { pricedMemberCatalog } from '@/lib/pricingGroups';
 
 const Scene3D = dynamic(() => import('../scene/Scene3D'), { ssr: false });
 
@@ -75,6 +75,56 @@ function HouseIcon({ type, on }) {
   );
 }
 const FT = 3.281;
+
+/**
+ * Every pole of every base with its own height, measured from the roof it stands on. A base over
+ * two levels (main roof + stair room) has short poles on the upper level and long ones below.
+ */
+function PoleHeightList({ tables, sections }) {
+  const name = new Map(sections.map((s) => [s.id, s.name || (s.deck ? 'Raised roof' : 'Roof')]));
+  const m = (h) => `${(Math.ceil(h * 20) / 20).toFixed(2)} m · ${(h * FT).toFixed(1)} ft`;
+  return (
+    <details className="group rounded-lg border border-slate-200">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-[13px] font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+        Each pole&apos;s height
+        <span className="text-xs font-normal text-slate-500 group-open:hidden">Show</span>
+      </summary>
+      <div className="space-y-3 border-t border-slate-100 px-3 py-2">
+        {tables.map((t, i) => {
+          const perLine = t.joins?.length || 0;
+          const lines = Array.from({ length: t.legs.length / 2 }, (_, j) => ({
+            front: t.legs[2 * j],
+            back: t.legs[2 * j + 1],
+            mids: (t.midLegs || []).slice(j * perLine, (j + 1) * perLine),
+          }));
+          const levels = new Set([...t.legs, ...(t.midLegs || [])].map((l) => l.on));
+          const pole = (l, label) => l && (
+            <li key={label} className="flex items-center justify-between gap-2 py-0.5">
+              <span className="text-slate-600">{label}{levels.size > 1 && <span className="ml-1 rounded bg-slate-100 px-1 text-[10px] text-slate-500">on {name.get(l.on) || 'roof'}</span>}</span>
+              <b className="tabular-nums text-slate-900">{m(l.h)}</b>
+            </li>
+          );
+          return (
+            <div key={t.id}>
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-700">
+                <span>{t.name || `Base ${i + 1}`}</span>
+                {levels.size > 1 && <span className="font-normal text-amber-700">Spans {levels.size} roof levels</span>}
+              </div>
+              <ul className="divide-y divide-slate-50 text-xs">
+                {lines.flatMap((ln, j) => [
+                  pole(ln.front, `Line ${j + 1} · front`),
+                  ...ln.mids.map((l, k) => pole(l, `Line ${j + 1} · support ${k + 1}`)),
+                  pole(ln.back, `Line ${j + 1} · back`),
+                ])}
+              </ul>
+            </div>
+          );
+        })}
+        <p className="text-[11px] text-slate-500">Measured from the roof under each pole, rounded up to 5 cm for cutting.</p>
+      </div>
+    </details>
+  );
+}
 
 function Pills({ value, options, onChange }) {
   return (
@@ -1813,6 +1863,7 @@ export default function StepSimpleDesign({ design, stage = 'panels', actions = [
                     <div className="text-[13px] font-semibold text-slate-800">Pole heights</div>
                     <Adjust label={<><span className="rounded bg-slate-800 px-1 text-[10px] font-bold text-white">F</span> Front pole · {(config.frontLeg * FT).toFixed(1)} ft</>} value={config.frontLeg} min={0.2} max={4} step={0.05} suffix="m" onChange={(frontLeg) => setHeights(frontLeg, backShown)} />
                     <Adjust label={<><span className="rounded bg-slate-800 px-1 text-[10px] font-bold text-white">B</span> Back pole · {(backShown * FT).toFixed(1)} ft</>} value={backShown} min={0.2} max={6} step={0.05} suffix="m" onChange={(back) => setHeights(config.frontLeg, back)} />
+                    <PoleHeightList tables={poleTables} sections={design.sections} />
                     <div className="mt-1 text-[13px] font-semibold text-slate-800">Leg supports</div>
                     <div className="grid grid-cols-2 gap-2">
                       <Stepper label={<><SupportIcon dir="h" /> Horizontal</>} name="Horizontal supports, between front and back" value={supportsAll} min={0} max={MAX_SUPPORTS} onChange={(midSupport) => applyAll({ midSupport })} />
@@ -2004,51 +2055,14 @@ export default function StepSimpleDesign({ design, stage = 'panels', actions = [
 
               {!isPkg && <p className="-mt-3 text-xs text-slate-500">* Before {taxName()}. Only catalog items you pick on this step are in the price; anything left on &ldquo;Not included&rdquo; is not charged.</p>}
               {!isPkg && (
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="mb-1.5 text-sm font-medium text-slate-700">Product pricing</div>
-                  <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-200/70 p-1">
-                    {[
-                      ['separate', 'Separate'],
-                      ['combined', 'Combined'],
-                    ].map(([mode, label]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        disabled={s.readOnly}
-                        onClick={() => {
-                          if ((config.productPricingMode || 'separate') === mode) return;
-                          const patch = { productPricingMode: mode };
-                          if (mode === 'combined' && !(config.pricingGroups || []).length) patch.pricingGroups = [emptyPricingGroup()];
-                          s.patch('config', patch);
-                        }}
-                        className={cx(
-                          'h-10 rounded-md text-[15px] font-semibold transition',
-                          (config.productPricingMode || 'separate') === mode
-                            ? 'bg-brand text-brand-fg shadow-sm'
-                            : 'text-slate-700 hover:bg-white/70 hover:text-slate-900',
-                        )}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-sm text-slate-600">
-                    {(config.productPricingMode || 'separate') === 'combined'
-                      ? 'Group products and set one sell price per group for the proposal.'
-                      : 'Each product keeps its own unit price on the proposal.'}
-                  </p>
-                  {(config.productPricingMode || 'separate') === 'combined' && (
-                    <div className="mt-3">
-                      <PricingGroups
-                        design={design}
-                        groups={config.pricingGroups || []}
-                        money={money}
-                        readOnly={s.readOnly}
-                        onChange={(pricingGroups) => s.patch('config', { pricingGroups })}
-                      />
-                    </div>
-                  )}
-                </div>
+                <ProductPricing
+                  mode={config.productPricingMode}
+                  groups={config.pricingGroups}
+                  members={pricedMemberCatalog(design)}
+                  money={money}
+                  readOnly={s.readOnly}
+                  onChange={(patch) => s.patch('config', patch)}
+                />
               )}
               {want > count && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
