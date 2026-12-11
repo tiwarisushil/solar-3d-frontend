@@ -5,7 +5,7 @@ import { Check, ClipboardCheck, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useResource } from '@/lib/useResource';
-import { Alert, Badge, Button, Card, EmptyState, FormField, FormModal, Input, LoadingBlock, PageHeader, Table, Td, Textarea, Th, Tr, formatDate, toast } from '../kit';
+import { Alert, Badge, Button, Card, EmptyState, FormField, FormModal, Input, LoadingBlock, PageHeader, Table, TablePagination, Td, Textarea, Th, Tr, formatDate, toast, usePagedItems } from '../kit';
 
 const STATUS = {
   pending: { tone: 'amber', label: 'Pending' },
@@ -69,6 +69,7 @@ function DecisionModal({ row, action, onClose, onDone }) {
 
 export default function AdminPlanRequests() {
   const { data, setData, loading, error } = useResource('/api/admin/plan-requests');
+  const { rows, pager } = usePagedItems(data);
   const [modal, setModal] = useState(null); // { row, action }
 
   const decided = (updated) => {
@@ -88,7 +89,7 @@ export default function AdminPlanRequests() {
           <Table>
             <thead><tr><Th>Company</Th><Th>Request</Th><Th>Status</Th><Th>Date</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {data.map((r) => {
+              {rows.map((r) => {
                 const s = STATUS[r.status] || STATUS.pending;
                 return (
                   <Tr key={r.id}>
@@ -113,6 +114,7 @@ export default function AdminPlanRequests() {
             </tbody>
           </Table>
         )}
+        {!loading && <TablePagination {...pager} />}
       </Card>
       {modal && <DecisionModal row={modal.row} action={modal.action} onClose={() => setModal(null)} onDone={decided} />}
     </>

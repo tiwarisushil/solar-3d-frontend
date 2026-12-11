@@ -9,7 +9,7 @@ import { formatMoney } from '@/lib/energy';
 import { exportRows } from '@/lib/excel';
 import { useSession } from '@/lib/session';
 import { useResource } from '@/lib/useResource';
-import { Alert, Button, Card, CardHeader, EmptyState, Input, LoadingBlock, PageHeader, Select, StatCard, Table, Td, Th, Tr, cx, toast } from '../kit';
+import { Alert, Button, Card, CardHeader, EmptyState, Input, LoadingBlock, PageHeader, Select, StatCard, Table, TablePagination, Td, Th, Tr, cx, toast, usePagedItems } from '../kit';
 import { BudgetMeter, ExpenseTabs, compactMoney } from './shared';
 
 // one series (spending) in categorical slot 1; profit ⇄ loss is the blue–red diverging pair
@@ -193,7 +193,11 @@ function ProjectTable({ projects, money, basePath }) {
       return sort.dir === 'asc' ? c : -c;
     });
   }, [projects, query, sort]);
-  const toggle = (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'name' ? 'asc' : 'desc' }));
+  const projectPage = usePagedItems(rows);
+  const toggle = (key) => {
+    setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'name' ? 'asc' : 'desc' }));
+    projectPage.pager.onPageChange(1);
+  };
 
   // totals of the rows shown; profit / loss only over the projects that have a budget
   const budgeted = rows.filter((p) => p.budget !== null);
@@ -227,7 +231,7 @@ function ProjectTable({ projects, money, basePath }) {
       <div className="border-b border-slate-100 px-6 py-4">
         <div className="relative max-w-md">
           <Search className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-slate-400" />
-          <Input aria-label="Search projects" placeholder="Search by proposal or client" value={query} onValue={setQuery} className="pl-9" />
+          <Input aria-label="Search projects" placeholder="Search by proposal or client" value={query} onValue={(value) => { setQuery(value); projectPage.pager.onPageChange(1); }} className="pl-9" />
         </div>
       </div>
       {!rows.length ? (
@@ -247,7 +251,7 @@ function ProjectTable({ projects, money, basePath }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((p) => (
+            {projectPage.rows.map((p) => (
               <Tr key={p.id}>
                 <Td>
                   <Link href={`${basePath}/${p.id}`} className="block max-w-[300px] truncate font-medium text-slate-900 hover:text-brand">{p.name}</Link>
@@ -262,7 +266,7 @@ function ProjectTable({ projects, money, basePath }) {
           </tbody>
           <tfoot>
             <tr className="bg-slate-50/70 font-semibold text-slate-900">
-              <Td>Total{query ? ' (shown)' : ''} · {rows.length} project{rows.length === 1 ? '' : 's'}</Td>
+              <Td>Total{query ? ' (matching)' : ''} · {rows.length} project{rows.length === 1 ? '' : 's'}</Td>
               <Td className="text-right tabular-nums">{budgeted.length ? money(tot.budget) : '—'}</Td>
               <Td className="text-right tabular-nums">{money(tot.spent)}</Td>
               <Td className="text-right tabular-nums"><ProfitText value={tot.profit} money={money} /></Td>
@@ -271,6 +275,7 @@ function ProjectTable({ projects, money, basePath }) {
           </tfoot>
         </Table>
       )}
+      <TablePagination {...projectPage.pager} />
     </Card>
   );
 }

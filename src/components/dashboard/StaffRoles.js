@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { api } from '@/lib/api';
 import { normalizePermissions } from '@/lib/permissions';
 import { useResource } from '@/lib/useResource';
-import { Alert, Badge, Button, buttonClass, Card, ConfirmDialog, EmptyState, FormField, FormModal, Input, LoadingBlock, PageHeader, RowMenu, Select, Table, Td, Th, Tr, Textarea, toast } from '../kit';
+import { Alert, Badge, Button, buttonClass, Card, ConfirmDialog, EmptyState, FormField, FormModal, Input, LoadingBlock, PageHeader, RowMenu, Select, Table, TablePagination, Td, Th, Tr, Textarea, toast, usePagedItems } from '../kit';
 import { AreaPills, PermissionEditor, PermissionSummary } from './PermissionEditor';
 
 function RoleForm({ role, templates, onClose, onSaved }) {
@@ -78,6 +78,7 @@ function RoleForm({ role, templates, onClose, onSaved }) {
 
 export default function StaffRoles() {
   const roles = useResource('/api/roles');
+  const { rows, pager } = usePagedItems(roles.data);
   const catalog = useResource('/api/roles/catalog');
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -120,7 +121,7 @@ export default function StaffRoles() {
           <Table>
             <thead><tr><Th>Role</Th><Th>Access</Th><Th className="text-right">Staff</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {roles.data.map((r) => (
+              {rows.map((r) => (
                 <Tr key={r.id} className="cursor-pointer" onClick={() => setModal({ type: 'form', role: r })}>
                   <Td>
                     <div className="font-medium text-slate-900">{r.name}</div>
@@ -147,6 +148,7 @@ export default function StaffRoles() {
             </tbody>
           </Table>
         )}
+        {!roles.loading && <TablePagination {...pager} />}
       </Card>
       <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500"><ShieldCheck className="h-3.5 w-3.5" /> Masters, staff, roles, lead integrations, plan and company settings are always yours alone — they can’t be given to a role.</p>
 

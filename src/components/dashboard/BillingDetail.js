@@ -13,7 +13,7 @@ import { PAYMENT_MODE_LABEL } from '@/lib/billingPdf';
 import { downloadBlob } from '@/lib/invoicePdf';
 import { buildChallanPdfBlob, buildEwayBillPdfBlob, challanNoOf, hasChallan } from '@/lib/ewayBillPdf';
 import { buildReceiptPdfBlob } from '@/lib/receiptPdf';
-import { archiveBillPdf, archiveCreditNotePdf, archiveEwayBillPdf, archiveInvoicePdf, uploadBillingPdf, viewBillDocument, viewChallanDocument, viewCreditNoteDocument, viewEwayBillDocument, viewInvoiceDocument, viewReceiptDocument } from '@/lib/billingDocuments';
+import { archiveBillPdf, archiveCreditNotePdf, archiveEwayBillPdf, archiveInvoicePdf, newRequestKey, uploadBillingPdf, viewBillDocument, viewChallanDocument, viewCreditNoteDocument, viewEwayBillDocument, viewInvoiceDocument, viewReceiptDocument } from '@/lib/billingDocuments';
 import { shareBillOnWhatsApp, shareInvoiceOnWhatsApp } from '@/lib/billingWhatsApp';
 import { formatMoney } from '@/lib/energy';
 import { BILL_STATUS, EWAY_STATUS } from '@/lib/saleChain';
@@ -21,7 +21,7 @@ import { useCan } from '@/lib/useCan';
 import { useSession } from '@/lib/session';
 import { hasBranchOwnerAccess } from '@/lib/tenant';
 import { useResource } from '@/lib/useResource';
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, LoadingBlock, Table, Td, Th, Tr, capName, cx, formatDate, showError, toast } from '../kit';
+import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, IconButton, LoadingBlock, Table, TablePagination, Td, Th, Tr, capName, cx, formatDate, showError, toast, usePagedItems } from '../kit';
 import EwayBillModal, { CancelEwayBillDialog } from './EwayBillModal';
 import VoidDocumentDialog from './VoidDocumentDialog';
 import PartialReturnEwayModal from './PartialReturnEwayModal';
@@ -58,7 +58,6 @@ function Section({ tone, icon: Icon, title, sub, action, children }) {
 }
 
 /** A random key for one create request: repeating the request with it returns the first result, never a second document. */
-const newRequestKey = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
 /** Either `designId` (a won proposal) or `clientId` (a client with no proposal). */
 export default function BillingDetail({ designId, clientId, basePath = '/dashboard/billing' }) {
@@ -136,6 +135,11 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
     };
   }, [loading, error, data, company, catalog, packages, reload]);
 
+  const billPage = usePagedItems(data?.ewayBills);
+  const receiptPage = usePagedItems(data?.receipts);
+  const invoicePage = usePagedItems(data?.bills);
+  const creditPage = usePagedItems(data?.creditNotes);
+  const legacyPage = usePagedItems(data?.invoices);
   if (loading) return <LoadingBlock />;
   if (error || !data) return <Alert>{error || 'Not found'}</Alert>;
   const { design = null, total, paid, billed = 0, due = 0, invoices = [], ewayBills = [], bills = [], receipts = [], creditNotes = [] } = data;
@@ -377,7 +381,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
           <Table>
             <thead><tr><Th>Bill</Th><Th>Date</Th><Th>Materials & services</Th><Th>Delivery</Th><Th className="text-right">Total</Th><Th>Status</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {ewayBills.map((e) => {
+              {billPage.rows.map((e) => {
                 const ewayPdfBusy = pdfOpening === `eway:${e.id}`;
                 return (
                 <Tr key={e.id} className={cx(e.status === 'cancelled' || e.status === 'superseded' ? 'opacity-55' : '')}>
@@ -410,6 +414,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
             </tbody>
           </Table>
         )}
+        <TablePagination {...billPage.pager} />
       </Section>
 
       <Section tone="receipts" icon={HandCoins} title="Receipts" sub="Other money the client has paid, apart from bills — an advance or a part payment. An advance is taken off the next bill automatically.">
@@ -419,7 +424,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
           <Table>
             <thead><tr><Th>Receipt</Th><Th>Date</Th><Th className="text-right">Amount</Th><Th>Paid by</Th><Th>Received by</Th><Th>Reason</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {receipts.map((r) => (
+              {receiptPage.rows.map((r) => (
                 <Tr key={r.id}>
                   <Td className="font-medium text-slate-900"><button type="button" className="text-left font-medium hover:text-brand-600 hover:underline" onClick={() => viewReceiptPdf(r)}>{r.receiptNo}</button></Td>
                   <Td>{formatDate(r.receivedOn)}</Td>
@@ -438,6 +443,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
             </tbody>
           </Table>
         )}
+        <TablePagination {...receiptPage.pager} />
       </Section>
 
       {bills.length > 0 && (
@@ -446,7 +452,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
           <Table>
             <thead><tr><Th>Invoice</Th><Th>Date</Th><Th>Covers</Th><Th>Paid by</Th><Th className="text-right">Total</Th><Th>Status</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {bills.map((b) => (
+              {invoicePage.rows.map((b) => (
                 <Tr key={b.id} className={b.status === 'void' ? 'opacity-60' : ''}>
                   <Td className="font-medium text-slate-900">
                     <button type="button" className="text-left font-medium hover:text-brand-600 hover:underline" onClick={() => viewBillPdf(b)}>{b.billNo}</button>
@@ -477,6 +483,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
             </tbody>
           </Table>
         )}
+        <TablePagination {...invoicePage.pager} />
       </Section>
       )}
 
@@ -485,7 +492,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
           <Table>
             <thead><tr><Th>Credit note</Th><Th>Date</Th><Th>Against</Th><Th>Goods returned</Th><Th>Reason</Th><Th className="text-right">Refunded</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {creditNotes.map((c) => (
+              {creditPage.rows.map((c) => (
                 <Tr key={c.id}>
                   <Td className="font-medium text-slate-900"><button type="button" className="text-left font-medium hover:text-brand-600 hover:underline" onClick={() => viewCreditPdf(c)}>{c.creditNo}</button></Td>
                   <Td>{formatDate(c.issuedOn)}</Td>
@@ -502,6 +509,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
               ))}
             </tbody>
           </Table>
+          <TablePagination {...creditPage.pager} />
         </Section>
       )}
 
@@ -510,7 +518,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
           <Table>
             <thead><tr><Th>Invoice</Th><Th>Date</Th><Th>Format</Th><Th>Covers</Th><Th className="text-right">Amount</Th><Th>Status</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {invoices.map((inv) => (
+              {legacyPage.rows.map((inv) => (
                 <Tr key={inv.id} className={inv.status === 'void' ? 'opacity-60' : ''}>
                   <Td className="font-medium text-slate-900">
                     <button type="button" className="text-left font-medium hover:text-brand-600 hover:underline" onClick={() => viewLegacyInvoicePdf(inv)}>{inv.invoiceNo}</button>
@@ -533,6 +541,7 @@ export default function BillingDetail({ designId, clientId, basePath = '/dashboa
               ))}
             </tbody>
           </Table>
+          <TablePagination {...legacyPage.pager} />
         </Section>
       )}
 

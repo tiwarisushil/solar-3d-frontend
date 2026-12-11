@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { assetUrl } from '@/lib/api';
 import { useResource } from '@/lib/useResource';
-import { Alert, Avatar, Card, CardHeader, EmptyState, LoadingBlock, Table, Td, Th, Tr, cx } from '../kit';
+import { Alert, Avatar, Card, CardHeader, EmptyState, LoadingBlock, Table, TablePagination, Td, Th, Tr, cx, usePagedItems } from '../kit';
 import { Kpi } from './DashboardCharts';
 
 const dayLabel = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
@@ -129,6 +129,7 @@ function InstallationProgress({ inst, unassigned }) {
 
 export default function TeamAnalytics() {
   const { data, loading, error } = useResource('/api/agents/analytics');
+  const staff = usePagedItems([...(data?.agents || [])].sort((a, b) => b.done30 - a.done30 || b.open - a.open || a.name.localeCompare(b.name)));
 
   return (
     <section className="flex flex-col xl:min-h-0 xl:flex-1" aria-labelledby="team-analytics-title">
@@ -163,7 +164,7 @@ export default function TeamAnalytics() {
               <Table>
                 <thead className="sticky top-0 z-10"><tr><Th>Staff</Th><Th className="text-right">Open</Th><Th className="text-right">7 days</Th><Th className="text-right">30 days</Th><Th className="text-right">90 days</Th></tr></thead>
                 <tbody>
-                  {[...data.agents].sort((a, b) => b.done30 - a.done30 || b.open - a.open || a.name.localeCompare(b.name)).map((a) => (
+                  {staff.rows.map((a) => (
                     <Tr key={a.id}>
                       <Td>
                         <div className="flex items-center gap-3">
@@ -180,6 +181,7 @@ export default function TeamAnalytics() {
                 </tbody>
               </Table>
               </div>
+              <TablePagination className="shrink-0" {...staff.pager} />
             </Card>
             <div className="max-h-72 xl:max-h-none xl:min-h-0"><RoleBars rows={data.byRole} /></div>
           </div>

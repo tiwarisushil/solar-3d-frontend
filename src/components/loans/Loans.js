@@ -3,29 +3,31 @@
 // Every proposal bought on a loan: where its loan stands in the company's loan steps.
 import { ExternalLink, Landmark, ListChecks, Search } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { formatMoney } from '@/lib/energy';
 import { useSession } from '@/lib/session';
 import { mastersHref } from '@/lib/tenant';
 import { useCan } from '@/lib/useCan';
-import { useResource } from '@/lib/useResource';
-import { Alert, Card, EmptyState, Input, LoadingBlock, PageHeader, Select, Table, Td, Th, Tr, buttonClass, capName, timeAgo } from '../kit';
+import { usePaginatedResource } from '@/lib/useResource';
+import { Alert, Button, Card, EmptyState, Input, LoadingBlock, PageHeader, Select, Table, TablePagination, Td, Th, Tr, buttonClass, capName, timeAgo } from '../kit';
 import { Progress, currentStep } from '../installations/shared';
 import { LOAN_STATUSES, LoanStatusBadge } from './shared';
+
+const PAGE_SIZE = 10;
 
 export default function Loans({ basePath = '/dashboard/loans', designsPath = '/dashboard/designs', stepsPath = '/dashboard/masters?tab=loan-steps' }) {
   const { company, user } = useSession();
   const may = useCan();
-  const { data, loading, error } = useResource('/api/loans');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const stepsLink = mastersHref(user, 'loan-steps');
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (data || []).filter((l) => (status === 'all' || l.status === status) && (!q || `${l.design?.name} ${l.client?.name} ${l.client?.phone} ${l.client?.email} ${l.lender}`.toLowerCase().includes(q)));
-  }, [data, query, status]);
-  const filtered = Boolean(query.trim() || status !== 'all');
+  const filters = new URLSearchParams();
+  if (query.trim()) filters.set('q', query.trim());
+  if (status !== 'all') filters.set('status', status);
+  const filtered = filters.size > 0;
+  const listPath = filtered ? `/api/loans?${filters}` : '/api/loans';
+  const { items: rows, loading, error, total, page, setPage, totalPages } = usePaginatedResource(listPath, { limit: PAGE_SIZE });
 
   return (
     <>
@@ -48,14 +50,14 @@ export default function Loans({ basePath = '/dashboard/loans', designsPath = '/d
         {loading ? <LoadingBlock /> : !rows.length ? (
           <EmptyState
             icon={Landmark}
-            title={filtered || data?.length ? 'No loans match' : 'No loans yet'}
-            description={filtered || data?.length ? 'Try a different search or status.' : 'Turn on “Loan” when creating a proposal, or on the proposal’s page, and it appears here.'}
+            title={page > 1 ? 'No loans on this page' : filtered ? 'No loans match' : 'No loans yet'}
+            description={page > 1 ? undefined : filtered ? 'Try a different search or status.' : 'Turn on “Loan” when creating a proposal, or on the proposal’s page, and it appears here.'}
           >
-            {!data?.length && may('proposals', 'view') && <Link href={designsPath} className={buttonClass({ variant: 'primary' })}>Go to proposals</Link>}
+            {page > 1 ? <Button onClick={() => setPage(1)}>Back to first page</Button> : !filtered && may('proposals', 'view') && <Link href={designsPath} className={buttonClass({ variant: 'primary' })}>Go to proposals</Link>}
           </EmptyState>
         ) : (
           <Table>
-            <thead><tr><Th>Proposal</Th><Th>Bank / lender</Th><Th className="text-right">Amount</Th><Th className="text-right">EMI</Th><Th>Period</Th><Th>Status</Th><Th>Progress</Th><Th>Current step</Th><Th>Updated</Th><Th className="text-right">Actions</Th></tr></thead>
+            <thead><tr><Th>Proposal</Th><Th className="text-right">Amount</Th><Th className="text-right">EMI</Th><Th>Status</Th><Th>Progress</Th><Th>Current step</Th><Th>Updated</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
               {rows.map((l) => {
                 const step = l.status === 'in_progress' ? currentStep(l) : null;
@@ -65,16 +67,11 @@ export default function Loans({ basePath = '/dashboard/loans', designsPath = '/d
                       <Link href={`${basePath}/${l.id}`} className="block max-w-[260px] truncate font-medium text-slate-900 hover:text-brand">{capName(l.design?.name) || 'Proposal'}</Link>
                       <div className="max-w-[260px] truncate text-xs text-slate-500">{[l.client?.name, l.client?.phone].filter(Boolean).join(' · ')}</div>
                     </Td>
-                    <Td>
-                      <div className="text-slate-900">{l.lender || <span className="text-slate-400">—</span>}</div>
-                      {l.branch && <div className="text-xs text-slate-500">{l.branch}</div>}
-                    </Td>
                     <Td className="text-right whitespace-nowrap tabular-nums text-slate-900">{l.amount != null ? formatMoney(l.amount, company?.currency, { decimals: 0 }) : <span className="text-slate-400">—</span>}</Td>
                     <Td className="text-right whitespace-nowrap tabular-nums">
                       {l.emi != null ? <div className="text-slate-900">{formatMoney(l.emi, company?.currency, { decimals: 0 })}<span className="text-xs text-slate-500"> / mo</span></div> : <span className="text-slate-400">—</span>}
                       {l.interestRate != null && <div className="text-xs text-slate-500">{l.interestRate}% p.a.</div>}
                     </Td>
-                    <Td className="whitespace-nowrap text-slate-900">{l.tenureMonths ? `${l.tenureMonths} mo${l.tenureMonths >= 12 ? ` · ${(l.tenureMonths / 12).toFixed(l.tenureMonths % 12 ? 1 : 0)} yr` : ''}` : <span className="text-slate-400">—</span>}</Td>
                     <Td><LoanStatusBadge status={l.status} /></Td>
                     <Td>{l.steps.length ? <Progress project={l} className="w-36" /> : <span className="text-xs text-amber-700">No steps</span>}</Td>
                     <Td>{step ? <span className="block max-w-[220px] truncate text-slate-900">{step.name}</span> : <span className="text-slate-400">—</span>}</Td>
@@ -86,6 +83,7 @@ export default function Loans({ basePath = '/dashboard/loans', designsPath = '/d
             </tbody>
           </Table>
         )}
+        {!loading && rows.length > 0 && <TablePagination page={page} totalPages={totalPages} total={total} pageSize={PAGE_SIZE} onPageChange={setPage} />}
       </Card>
     </>
   );

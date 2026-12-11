@@ -1,16 +1,13 @@
 'use client';
 
-// Billing overview: won proposals with what was billed and received, and every document — bills (materials and
-// services; each prints its delivery challan) and receipts (money received). Older invoices stay read-only. New
-// documents start from here: pick the client, then the booked proposal (or the client alone), and that billing page
-// opens the form.
-import { Ban, Download, Eye, ExternalLink, FileText, HandCoins, ReceiptText, ScrollText, Trash2, Truck, Wallet } from 'lucide-react';
+// Billing overview: booked proposals, bills and receipts. One-time bills open the editor with the buyer's details.
+import { Ban, Download, Eye, ExternalLink, FileText, HandCoins, ScrollText, Trash2, Truck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/energy';
-import { downloadBillDocument, downloadChallanDocument, downloadEwayBillDocument, downloadInvoiceDocument, downloadReceiptDocument, viewBillDocument, viewChallanDocument, viewEwayBillDocument, viewInvoiceDocument, viewReceiptDocument } from '@/lib/billingDocuments';
+import { downloadChallanDocument, downloadEwayBillDocument, downloadReceiptDocument, newRequestKey, viewChallanDocument, viewEwayBillDocument, viewReceiptDocument } from '@/lib/billingDocuments';
 import { challanNoOf, hasChallan } from '@/lib/ewayBillPdf';
 import { hasBranchOwnerAccess } from '@/lib/tenant';
 import { useResource, usePaginatedResource } from '@/lib/useResource';
@@ -18,10 +15,11 @@ import { useCan } from '@/lib/useCan';
 import { useSession } from '@/lib/session';
 import { PAYMENT_MODE_LABEL } from '@/lib/billingPdf';
 import { withDateRange } from '@/lib/listDates';
-import { BILL_STATUS, EWAY_STATUS, partyBillingHref } from '@/lib/saleChain';
-import { Alert, Badge, Button, Card, ConfirmDialog, DateRangeFilter, EmptyState, FilterNotice, FormField, FormModal, LoadingBlock, PageHeader, RowMenu, Select, Table, TablePagination, Tabs, Td, Th, Tr, capName, formatDate, showError, toast } from '../kit';
-import { CancelEwayBillDialog } from './EwayBillModal';
-import { taxName } from '@/lib/tax';
+import { EWAY_STATUS, partyBillingHref } from '@/lib/saleChain';
+import { Alert, Badge, Button, Card, ConfirmDialog, DateRangeFilter, EmptyState, FilterNotice, FormField, FormModal, Input, LoadingBlock, PageHeader, RowMenu, Select, Table, TablePagination, Tabs, Td, Textarea, Th, Tr, capName, formatDate, showError, toast } from '../kit';
+import EwayBillModal, { CancelEwayBillDialog } from './EwayBillModal';
+import { taxIdName, taxName } from '@/lib/tax';
+import { gstinOptional } from '@/lib/validation';
 
 const PAGE_SIZE = 10;
 
@@ -55,17 +53,35 @@ function BillingHeaderActions({ canEway, canReceipt, onPick }) {
 
 const CLIENT_ONLY = '__client';
 
-/** Step 1: client. Step 2: booked proposal (or the client alone). Then the party's billing page opens the form. */
-function PartyPicker({ basePath, money, mode, onClose }) {
+function PartyPicker({ basePath, money, mode, onClose, onDirectBill }) {
   const router = useRouter();
   const doc = DOCS[mode];
+  const [clientType, setClientType] = useState('existing');
   const [clientId, setClientId] = useState('');
   const [designId, setDesignId] = useState('');
   const [error, setError] = useState('');
+  const [billTo, setBillTo] = useState({ name: '', phone: '', company: '', address: '', gstNumber: '' });
+  const direct = mode === 'eway' && clientType === 'direct';
   const clients = useResource('/api/clients?limit=200');
-  const designs = useResource(clientId ? `/api/designs?client=${clientId}&limit=200` : null);
+  const designs = useResource(clientId && !direct ? `/api/designs?client=${clientId}&limit=200` : null);
   const options = (designs.data?.items || []).filter((d) => d.status === 'won');
+  const chooseClientType = (type) => {
+    setClientType(type);
+    setError('');
+  };
+  const updateBuyer = (field, value) => {
+    setBillTo((buyer) => ({ ...buyer, [field]: value }));
+    setError('');
+  };
   const submit = () => {
+    if (direct) {
+      const { name, phone, company, address } = billTo;
+      if (!name.trim() || !phone.trim() || !address.trim()) return setError('Enter the client’s name, phone, and address');
+      const taxId = gstinOptional.safeParse(billTo.gstNumber);
+      if (!taxId.success) return setError(`Enter a valid ${taxIdName()}`);
+      onDirectBill({ name: name.trim(), phone: phone.trim(), company: company.trim(), address: address.trim(), gstNumber: taxId.data });
+      return;
+    }
     if (!clientId) return setError('Choose a client');
     if (!designId) return setError(doc.clientOnly ? 'Choose a proposal, or bill the client directly' : 'Choose a proposal');
     const href = designId === CLIENT_ONLY ? partyBillingHref(basePath, { client: clientId }) : partyBillingHref(basePath, { design: designId });
@@ -73,25 +89,61 @@ function PartyPicker({ basePath, money, mode, onClose }) {
   };
   return (
     <FormModal open onClose={onClose} title={doc.title} description={doc.hint} submitLabel="Continue" error={error} onSubmit={submit} noValidate>
-      <FormField label="Client">
-        <Select value={clientId} onValue={(v) => { setClientId(v); setDesignId(''); setError(''); }}>
-          <option value="">{clients.loading ? 'Loading clients…' : 'Choose a client'}</option>
-          {(clients.data?.items || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
-        </Select>
-      </FormField>
-      <FormField
-        label="Proposal"
-        hint={clientId && !designs.loading && !options.length
-          ? 'This client has no booked proposal. You can still bill the client directly.'
-          : 'Documents on a booked proposal count towards its balance; a sale with no proposal is billed to the client directly.'}
-      >
-        <Select value={designId} onValue={(v) => { setDesignId(v); setError(''); }} disabled={!clientId || designs.loading}>
-          <option value="">{!clientId ? 'Choose a client first' : designs.loading ? 'Loading proposals…' : 'Choose…'}</option>
-          {options.map((d) => <option key={d.id} value={d.id}>{d.name} · {money(proposalTotal(d))}</option>)}
-          {doc.clientOnly && clientId && !designs.loading && <option value={CLIENT_ONLY}>No proposal — bill this client directly</option>}
-        </Select>
-      </FormField>
-      {designs.error && <Alert>{designs.error}</Alert>}
+      {mode === 'eway' && (
+        <div role="group" aria-label="Client type" className="grid grid-cols-2 gap-2">
+          <Button variant={direct ? 'secondary' : 'primary'} aria-pressed={!direct} className="justify-center" onClick={() => chooseClientType('existing')}>
+            Existing client
+          </Button>
+          <Button variant={direct ? 'primary' : 'secondary'} aria-pressed={direct} className="justify-center" onClick={() => chooseClientType('direct')}>
+            Direct client
+          </Button>
+        </div>
+      )}
+      {direct ? (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Name">
+              <Input autoComplete="name" maxLength={120} required value={billTo.name} onValue={(value) => updateBuyer('name', value)} />
+            </FormField>
+            <FormField label="Phone">
+              <Input type="tel" autoComplete="tel" maxLength={40} required value={billTo.phone} onValue={(value) => updateBuyer('phone', value)} />
+            </FormField>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Company name" optional>
+              <Input autoComplete="organization" maxLength={120} value={billTo.company} onValue={(value) => updateBuyer('company', value)} />
+            </FormField>
+            <FormField label={taxIdName()} optional>
+              <Input autoCapitalize="characters" spellCheck={false} maxLength={20} value={billTo.gstNumber} onValue={(value) => updateBuyer('gstNumber', value)} />
+            </FormField>
+          </div>
+          <FormField label="Address">
+            <Textarea autoComplete="street-address" rows={2} maxLength={400} required value={billTo.address} onValue={(value) => updateBuyer('address', value)} />
+          </FormField>
+        </>
+      ) : (
+        <>
+          <FormField label="Client">
+            <Select value={clientId} onValue={(v) => { setClientId(v); setDesignId(''); setError(''); }}>
+              <option value="">{clients.loading ? 'Loading clients…' : 'Choose a client'}</option>
+              {(clients.data?.items || []).map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
+            </Select>
+          </FormField>
+          <FormField
+            label="Proposal"
+            hint={clientId && !designs.loading && !options.length
+              ? 'This client has no booked proposal. You can still bill the client directly.'
+              : 'Documents on a booked proposal count towards its balance; a sale with no proposal is billed to the client directly.'}
+          >
+            <Select value={designId} onValue={(v) => { setDesignId(v); setError(''); }} disabled={!clientId || designs.loading}>
+              <option value="">{!clientId ? 'Choose a client first' : designs.loading ? 'Loading proposals…' : 'Choose…'}</option>
+              {options.map((d) => <option key={d.id} value={d.id}>{d.name} · {money(proposalTotal(d))}</option>)}
+              {doc.clientOnly && clientId && !designs.loading && <option value={CLIENT_ONLY}>No proposal — bill this client directly</option>}
+            </Select>
+          </FormField>
+          {designs.error && <Alert>{designs.error}</Alert>}
+        </>
+      )}
     </FormModal>
   );
 }
@@ -116,23 +168,53 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
   const [addedFrom, setAddedFrom] = useState('');
   const [addedTo, setAddedTo] = useState('');
   const overviewPath = useMemo(() => withDateRange('/api/billing/overview', addedFrom, addedTo), [addedFrom, addedTo]);
-  const invoicesPath = useMemo(() => withDateRange('/api/billing/invoices', addedFrom, addedTo), [addedFrom, addedTo]);
   const ewayPath = useMemo(() => withDateRange('/api/billing/eway-bills', addedFrom, addedTo), [addedFrom, addedTo]);
-  const billsPath = useMemo(() => withDateRange('/api/billing/bills', addedFrom, addedTo), [addedFrom, addedTo]);
   const receiptsPath = useMemo(() => withDateRange('/api/billing/receipts', addedFrom, addedTo), [addedFrom, addedTo]);
   const overview = useResource(overviewPath);
-  const invoices = usePaginatedResource(invoicesPath, { limit: PAGE_SIZE });
   const eways = usePaginatedResource(ewayPath, { limit: PAGE_SIZE });
-  const bills = usePaginatedResource(billsPath, { limit: PAGE_SIZE });
   const receipts = usePaginatedResource(receiptsPath, { limit: PAGE_SIZE });
   const isOwner = hasBranchOwnerAccess(useSession((s) => s.user));
-  const catalog = useResource('/api/catalog');
-  const packages = useResource('/api/packages');
   const money = (v) => formatMoney(v, company?.currency);
   const currency = company?.currency || 'INR';
-  const [modal, setModal] = useState(() => (wanted ? { type: 'pick', mode: wanted } : null)); // { type: 'pick', mode } | { type: 'cancelEway', item } | { type: 'removeReceipt', item }
+  const [modal, setModal] = useState(() => (wanted ? { type: 'pick', mode: wanted } : null));
   const [busy, setBusy] = useState(false);
   const canEway = may('finances', 'create_eway_bill');
+
+  const closeBillFlow = () => {
+    setModal(null);
+    if (wanted) router.replace(basePath);
+  };
+
+  const generateDirectBill = async (body) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      let created;
+      try {
+        created = await api('/api/billing/eway-bills', { method: 'POST', body: { ...body, idempotencyKey: modal.requestKey } });
+      } catch (e) {
+        showError(e, e?.status === 409 ? 'Stock not available' : 'Bill was not generated');
+        return;
+      }
+      closeBillFlow();
+      setTab('eway');
+      if (eways.page === 1) eways.reload();
+      else eways.setPage(1);
+
+      const params = { ewayBill: created, pdfName: created.pdfName, company, currency };
+      const results = await Promise.allSettled([
+        downloadEwayBillDocument(params),
+        ...(hasChallan(created) ? [downloadChallanDocument(params)] : []),
+      ]);
+      if (results.some((result) => result.status === 'rejected')) {
+        toast.error(`Bill ${created.ewayNo} was generated. Use the Bills tab to retry the PDF download.`);
+      } else {
+        toast.success(`Bill ${created.ewayNo} generated`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const cancelEway = async (reason) => {
     setBusy(true);
@@ -159,23 +241,6 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
       showError(e, 'Receipt was not removed');
     }
     setBusy(false);
-  };
-
-  const invoicePdf = async (inv, action) => {
-    try {
-      let params = { invoice: inv, pdfName: inv.pdfName, company, currency };
-      if (inv.design) {
-        const ledger = await api(`/api/billing/designs/${inv.design?.id || inv.design}`);
-        params = { ...params, payments: ledger.payments, client: ledger.design.client || inv.client, quote: ledger.design.quote, proposalPricing: ledger.design.pricing, catalog: catalog.data, packages: packages.data };
-      } else {
-        params.client = inv.billTo || inv.client;
-      }
-      if (action === 'view') await viewInvoiceDocument(params);
-      else await downloadInvoiceDocument(params);
-    } catch (e) {
-      console.error(e);
-      toast.error(action === 'view' ? 'The invoice could not be opened.' : 'The invoice could not be downloaded.');
-    }
   };
 
   // the list rows carry the client's name only; the PDF wants the full client record, which the single-document read populates
@@ -212,25 +277,12 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
       toast.error(action === 'view' ? 'The receipt could not be opened.' : 'The receipt could not be downloaded.');
     }
   };
-  const billPdf = async (row, action) => {
-    try {
-      const full = await api(`/api/billing/bills/${row.id}`);
-      const params = { bill: full, pdfName: full.pdfName, company, client: full.client, currency };
-      if (action === 'view') await viewBillDocument(params);
-      else await downloadBillDocument(params);
-    } catch (e) {
-      console.error(e);
-      toast.error(action === 'view' ? 'The invoice could not be opened.' : 'The invoice could not be downloaded.');
-    }
-  };
 
   const dateFiltered = Boolean(addedFrom && addedTo);
 
   const firstPages = () => {
     setProposalPage(1);
-    invoices.setPage(1);
     eways.setPage(1);
-    bills.setPage(1);
     receipts.setPage(1);
   };
 
@@ -244,8 +296,6 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
     proposals: { data: proposalRows, loading: overview.loading, error: overview.error, total: proposals.length, page: proposalPage, totalPages: proposalPages, setPage: setProposalPage },
     eway: paged(eways),
     receipts: paged(receipts),
-    bills: paged(bills),
-    invoices: paged(invoices),
   }[tab];
 
   const billedSum = allProposals.reduce((a, d) => a + (d.billed || 0), 0);
@@ -255,13 +305,11 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
     proposals: ['No booked proposals yet', 'Mark a proposal as Booked and it will appear here, ready for bills and receipts.', FileText],
     eway: ['No bills yet', 'A bill lists the materials and services with tax. Start one with the Bill button above.', FileText],
     receipts: ['No receipts yet', 'When a client pays an advance or any other amount, record it with the Receipt button above.', HandCoins],
-    bills: ['No invoices', 'Invoices made before bills and receipts replaced them are listed here.', Wallet],
-    invoices: ['No older invoices', 'Older invoices and AMC parts invoices are listed here.', ReceiptText],
   };
   const partyCell = (row) => (
     <>
-      <div className="max-w-[160px] truncate" title={row.client?.name}>{capName(row.client?.name)}</div>
-      {row.design?.name ? <div className="max-w-[160px] truncate text-xs text-slate-500" title={row.design.name}>{capName(row.design.name)}</div> : <Badge tone="slate">No proposal</Badge>}
+      <div className="max-w-[160px] truncate" title={row.client?.name || row.billTo?.name}>{capName(row.client?.name || row.billTo?.name)}</div>
+      {row.design?.name ? <div className="max-w-[160px] truncate text-xs text-slate-500" title={row.design.name}>{capName(row.design.name)}</div> : <Badge tone="slate">{row.billTo && !row.client ? 'Direct client' : 'No proposal'}</Badge>}
     </>
   );
 
@@ -292,16 +340,14 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
           }}
         />
         <Tabs
-          className="shrink-0"
+          className="min-w-0 overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           value={tab}
           onChange={(t) => { setTab(t); firstPages(); }}
           tabs={[
             { id: 'proposals', label: 'Booked proposals', icon: FileText, count: proposals.length },
             { id: 'eway', label: 'Bills', icon: FileText, count: eways.total },
             { id: 'receipts', label: 'Receipts', icon: HandCoins, count: receipts.total },
-            (bills.total > 0 || tab === 'bills') && { id: 'bills', label: 'Invoices', icon: Wallet, count: bills.total },
-            (invoices.total > 0 || tab === 'invoices') && { id: 'invoices', label: 'Older invoices', icon: ReceiptText, count: invoices.total },
-          ].filter(Boolean)}
+          ]}
         />
       </div>
       {cur.error && <Alert className="mb-4">{cur.error}</Alert>}
@@ -353,7 +399,7 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
                           { key: 'download', icon: Download, label: 'Download bill', onClick: () => ewayPdf(e, 'download') },
                           hasChallan(e) && { key: 'challan', icon: ScrollText, label: `View challan ${challanNoOf(e.ewayNo)}`, onClick: () => challanPdf(e, 'view') },
                           hasChallan(e) && { key: 'challan-download', icon: Truck, label: 'Download challan', onClick: () => challanPdf(e, 'download') },
-                          { key: 'open', icon: ExternalLink, label: 'Open billing', href: partyBillingHref(basePath, partyOf(e)) },
+                          (e.design || e.client) && { key: 'open', icon: ExternalLink, label: 'Open billing', href: partyBillingHref(basePath, partyOf(e)) },
                           canEway && e.status === 'open' && { key: 'cancel', icon: Ban, label: 'Cancel (stock goes back)', tone: 'danger', onClick: () => setModal({ type: 'cancelEway', item: e }) },
                         ]}
                       />
@@ -363,7 +409,7 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
               ))}
             </tbody>
           </Table>
-        ) : tab === 'receipts' ? (
+        ) : (
           <Table>
             <thead><tr><Th>Receipt</Th><Th>Date</Th><Th>Client · Proposal</Th><Th className="text-right">Amount</Th><Th>Paid by</Th><Th>Received by</Th><Th>Reason</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
@@ -393,69 +439,25 @@ export default function Billing({ basePath = '/dashboard/billing' }) {
               ))}
             </tbody>
           </Table>
-        ) : tab === 'bills' ? (
-          <Table>
-            <thead><tr><Th>Invoice</Th><Th>Date</Th><Th>Client · Proposal</Th><Th>Bills</Th><Th>Paid by</Th><Th className="text-right">Total</Th><Th>Status</Th><Th className="text-right">Actions</Th></tr></thead>
-            <tbody>
-              {cur.data.map((b) => (
-                <Tr key={b.id}>
-                  <Td className="font-medium text-slate-900">{b.billNo}</Td>
-                  <Td>{formatDate(b.issuedOn)}</Td>
-                  <Td>{partyCell(b)}</Td>
-                  <Td>{b.ewayBills?.length ? b.ewayBills.map((e) => e.ewayNo).join(', ') : <span className="text-slate-500">Services only</span>}{b.services?.length ? <div className="text-xs text-slate-500">{b.services.length} service{b.services.length === 1 ? '' : 's'}</div> : null}</Td>
-                  <Td>{PAYMENT_MODE_LABEL[b.paid?.mode]?.split(' (')[0] || b.paid?.mode}{b.paid?.reference && <div className="max-w-[140px] truncate text-xs text-slate-500">{b.paid.reference}</div>}</Td>
-                  <Td className="text-right tabular-nums">{money(b.total)}</Td>
-                  <Td><Badge tone={BILL_STATUS[b.status]?.tone}>{BILL_STATUS[b.status]?.label || b.status}{b.invoice?.invoiceNo ? ` · ${b.invoice.invoiceNo}` : ''}</Badge></Td>
-                  <Td>
-                    <div className="flex justify-end">
-                      <RowMenu
-                        label={`Actions for ${b.billNo}`}
-                        items={[
-                          { key: 'view', icon: Eye, label: 'View PDF', onClick: () => billPdf(b, 'view') },
-                          { key: 'download', icon: Download, label: 'Download PDF', onClick: () => billPdf(b, 'download') },
-                          { key: 'open', icon: ExternalLink, label: 'Open billing', href: partyBillingHref(basePath, partyOf(b)) },
-                        ]}
-                      />
-                    </div>
-                  </Td>
-                </Tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : (
-          <Table>
-            <thead><tr><Th>Invoice</Th><Th>Date</Th><Th>Client</Th><Th>Proposal</Th><Th className="text-right">Total</Th><Th className="text-right">Actions</Th></tr></thead>
-            <tbody>
-              {cur.data.map((i) => (
-                <Tr key={i.id}>
-                  <Td className="font-medium text-slate-900">{i.invoiceNo}{i.kind === 'amc_parts' && <> <Badge tone="slate">AMC parts</Badge></>}{i.status === 'void' && <> <Badge tone="slate">Void</Badge></>}{i.bills?.length > 0 && <div className="text-xs font-normal text-slate-500">from {i.bills.length} invoice{i.bills.length === 1 ? '' : 's'}</div>}</Td>
-                  <Td>{formatDate(i.issuedOn)}</Td>
-                  <Td><div className="max-w-[160px] truncate" title={i.client?.name || i.billTo?.name}>{capName(i.client?.name || i.billTo?.name)}</div></Td>
-                  <Td>{i.design ? i.title : <span className="inline-flex items-center gap-1.5">{i.title}<Badge tone="slate">{i.bills?.length ? 'No proposal' : 'Direct'}</Badge></span>}</Td>
-                  <Td className="text-right tabular-nums">{money(i.total)}</Td>
-                  <Td>
-                    <div className="flex justify-end">
-                      <RowMenu
-                        label={`Actions for ${i.invoiceNo}`}
-                        items={[
-                          { key: 'view', icon: Eye, label: 'View PDF', onClick: () => invoicePdf(i, 'view') },
-                          { key: 'download', icon: Download, label: 'Download PDF', onClick: () => invoicePdf(i, 'download') },
-                          (i.design || (i.client && i.bills?.length)) && { key: 'open', icon: ExternalLink, label: 'Open billing', href: partyBillingHref(basePath, { design: i.design?.id || i.design, client: i.client?.id || i.client }) },
-                        ]}
-                      />
-                    </div>
-                  </Td>
-                </Tr>
-              ))}
-            </tbody>
-          </Table>
         )}
         {cur.data?.length > 0 && (
           <TablePagination page={cur.page} totalPages={cur.totalPages} total={cur.total} pageSize={PAGE_SIZE} onPageChange={cur.setPage} />
         )}
       </Card>
 
-      {modal?.type === 'pick' && <PartyPicker basePath={basePath} money={money} mode={modal.mode} onClose={() => { setModal(null); if (wanted) router.replace(basePath); }} />}
+      {modal?.type === 'pick' && <PartyPicker basePath={basePath} money={money} mode={modal.mode} onClose={closeBillFlow} onDirectBill={(billTo) => setModal({ type: 'directBill', billTo, requestKey: newRequestKey() })} />}
+      {modal?.type === 'directBill' && (
+        <EwayBillModal
+          open
+          onClose={() => { if (!busy) closeBillFlow(); }}
+          party={{ billTo: modal.billTo }}
+          partyName={modal.billTo.name}
+          clientAddress={modal.billTo.address.slice(0, 200)}
+          currency={currency}
+          busy={busy}
+          onSubmit={generateDirectBill}
+        />
+      )}
       {modal?.type === 'cancelEway' && <CancelEwayBillDialog open ewayBill={modal.item} onClose={() => setModal(null)} onConfirm={cancelEway} busy={busy} />}
       {modal?.type === 'removeReceipt' && (
         <ConfirmDialog open onClose={() => setModal(null)} onConfirm={removeReceipt} title={`Remove receipt ${modal.item.receiptNo}?`} confirmLabel="Remove receipt" busy={busy}>

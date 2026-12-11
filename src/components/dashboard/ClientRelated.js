@@ -10,7 +10,7 @@ import { formatMoney } from '@/lib/energy';
 import { stepPriority } from '@/lib/steps';
 import { useSession } from '@/lib/session';
 import { useResource } from '@/lib/useResource';
-import { Alert, Badge, Card, LoadingBlock, Table, Td, Th, Tr, capName, cx, formatDate } from '../kit';
+import { Alert, Badge, Card, LoadingBlock, Table, TablePagination, Td, Th, Tr, capName, cx, formatDate, usePagedItems } from '../kit';
 import { Progress, ProjectStatusBadge } from '../installations/shared';
 
 const LOAN_STATUS = { in_progress: { label: 'In progress', tone: 'blue' }, completed: { label: 'Completed', tone: 'green' }, rejected: { label: 'Rejected', tone: 'red' } };
@@ -105,6 +105,10 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
   const root = agent ? '/agent' : '/dashboard';
   const money = useMoney();
   const { data, loading, error } = overview;
+  const billingPage = usePagedItems(data?.billing?.rows);
+  const loanPage = usePagedItems(data?.loans);
+  const subsidyPage = usePagedItems(data?.subsidies);
+  const amcPage = usePagedItems(data?.amc);
   if (loading) return <LoadingBlock />;
   if (error) return <Alert>{error}</Alert>;
   if (!data) return null;
@@ -155,7 +159,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
               <Table>
                 <thead><tr><Th>Proposal</Th><Th className="text-right">Value</Th><Th className="text-right">Billed & received</Th><Th className="text-right">Yet to bill</Th><Th>Last bill</Th></tr></thead>
                 <tbody>
-                  {billing.rows.map((r) => (
+                  {billingPage.rows.map((r) => (
                     <Tr key={r.id}>
                       <Td><Link href={`${root}/billing/${r.id}`} className="font-medium text-slate-900 hover:text-brand hover:underline">{capName(r.name)}</Link></Td>
                       <Td className="text-right tabular-nums">{money(r.total)}</Td>
@@ -166,6 +170,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
                   ))}
                 </tbody>
               </Table>
+              <TablePagination {...billingPage.pager} />
               {(billing.invoices.length > 0 || billing.payments.length > 0) && (
                 <div className="grid gap-0 border-t border-slate-100 lg:grid-cols-2 lg:divide-x lg:divide-slate-100">
                   <div className="px-6 py-4">
@@ -207,7 +212,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
             <Table>
               <thead><tr><Th>Proposal</Th><Th>Lender</Th><Th className="text-right">Amount</Th><Th>Progress</Th><Th>Status</Th></tr></thead>
               <tbody>
-                {loans.map((l) => (
+                {loanPage.rows.map((l) => (
                   <Tr key={l.id}>
                     <Td><Link href={`${root}/loans/${l.id}`} className="font-medium text-slate-900 hover:text-brand hover:underline">{capName(l.design.name)}</Link></Td>
                     <Td className="text-slate-700">{l.lender || '—'}</Td>
@@ -219,6 +224,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
               </tbody>
             </Table>
           ) : <Empty>No loan for this client.</Empty>}
+          <TablePagination {...loanPage.pager} />
         </Section>
       )}
 
@@ -228,7 +234,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
             <Table>
               <thead><tr><Th>Proposal</Th><Th>Scheme</Th><Th className="text-right">Expected</Th><Th className="text-right">Received</Th><Th>Progress</Th><Th>Status</Th></tr></thead>
               <tbody>
-                {subsidies.map((l) => (
+                {subsidyPage.rows.map((l) => (
                   <Tr key={l.id}>
                     <Td><Link href={`${root}/subsidies/${l.id}`} className="font-medium text-slate-900 hover:text-brand hover:underline">{capName(l.design.name)}</Link></Td>
                     <Td className="text-slate-700">{l.scheme || '—'}</Td>
@@ -241,6 +247,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
               </tbody>
             </Table>
           ) : <Empty>No subsidy for this client.</Empty>}
+          <TablePagination {...subsidyPage.pager} />
         </Section>
       )}
 
@@ -250,7 +257,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
             <Table>
               <thead><tr><Th>Visit</Th><Th>Installation</Th><Th>Due</Th><Th>Staff</Th><Th>Status</Th></tr></thead>
               <tbody>
-                {amc.map((v) => (
+                {amcPage.rows.map((v) => (
                   <Tr key={v.id}>
                     <Td><div className="font-medium text-slate-900">{v.name}</div><div className="text-xs text-slate-500">{v.free ? 'Free' : 'Paid'} · {v.kind}</div></Td>
                     <Td className="text-slate-700">{v.design ? capName(v.design.name) : '—'}</Td>
@@ -262,6 +269,7 @@ export default function ClientRelated({ overview, basePath = '/dashboard/clients
               </tbody>
             </Table>
           ) : <Empty>No AMC visit yet — they are scheduled once an installation is completed.</Empty>}
+          <TablePagination {...amcPage.pager} />
         </Section>
       )}
 

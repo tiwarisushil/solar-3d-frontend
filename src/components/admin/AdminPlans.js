@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useResource } from '@/lib/useResource';
 import { planSchema, useValidation } from '@/lib/validation';
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, NameInput, LoadingBlock, PageHeader, CardHeader, Select, Table, Td, Textarea, Th, Toggle, Tr, toast, RowMenu } from '../kit';
+import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, NameInput, LoadingBlock, PageHeader, CardHeader, Select, Table, TablePagination, Td, Textarea, Th, Toggle, Tr, toast, RowMenu, usePagedItems } from '../kit';
 
 const BLANK = { code: '', name: '', description: '', kind: 'fixed', priceMonthly: 30, maxConcurrentLogins: 2, maxBranches: 1, maxClients: 100, maxDesigns: 100, features: [], selfServe: true, active: true, sortOrder: 0 };
 
@@ -90,6 +90,7 @@ const BUILT_IN = ['basic', 'pro', 'custom']; // cannot be deleted
 /** One group of plans (fixed or custom) as its own card and table. */
 function PlanTable({ title, description, kind, plans, empty, onAdd, onEdit, onDelete }) {
   const custom = kind === 'custom';
+  const { rows, pager } = usePagedItems(plans);
   return (
     <Card className="overflow-hidden">
       <CardHeader
@@ -110,7 +111,7 @@ function PlanTable({ title, description, kind, plans, empty, onAdd, onEdit, onDe
             </tr>
           </thead>
           <tbody>
-            {plans.map((p) => (
+            {rows.map((p) => (
               <Tr key={p.id}>
                 <Td><div className="max-w-[260px] truncate font-medium text-slate-900" title={p.name}>{p.name}</div><div className="text-xs text-slate-500">{p.code}</div></Td>
                 {!custom && <Td className="whitespace-nowrap tabular-nums">₹{p.priceMonthly}/mo</Td>}
@@ -133,6 +134,7 @@ function PlanTable({ title, description, kind, plans, empty, onAdd, onEdit, onDe
           </tbody>
         </Table>
       )}
+      <TablePagination {...pager} />
     </Card>
   );
 }

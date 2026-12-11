@@ -15,8 +15,8 @@ import { formatMoney, formatNumber } from '@/lib/energy';
 import { useCan } from '@/lib/useCan';
 import { useSession } from '@/lib/session';
 import { useStore } from '@/lib/store';
-import { useResource } from '@/lib/useResource';
-import { Alert, Button, Card, CardHeader, EmptyState, LoadingBlock, Modal, Table, Td, Th, Toggle, Tr, buttonClass, capName, formatDate, showError, toast } from '../kit';
+import { useResource, usePaginatedResource } from '@/lib/useResource';
+import { Alert, Button, Card, CardHeader, EmptyState, LoadingBlock, Modal, Table, TablePagination, Td, Th, Toggle, Tr, buttonClass, capName, formatDate, showError, toast } from '../kit';
 import { LoanStatusBadge } from '../loans/shared';
 import { SubsidyStatusBadge } from '../subsidies/shared';
 import { DesignStatusBadge, GRID_TYPE_LABEL, designHref } from './shared';
@@ -135,7 +135,7 @@ export default function DesignDetail({ designId, basePath = '/dashboard/designs'
   const { data: design, setData: setDesign, loading, error, reload } = useResource(`/api/designs/${designId}`);
   const [editingProposal, setEditingProposal] = useState(false);
   useBreadcrumb(capName(design?.name));
-  const versions = useResource(`/api/designs/${designId}/versions`);
+  const versions = usePaginatedResource(`/api/designs/${designId}/versions`);
   const money = (v) => formatMoney(v || 0, company?.currency);
   const [preview, setPreview] = useState(null); // /uploads/<name> of the PDF being viewed
   const [restoringId, setRestoringId] = useState(null); // the version currently being restored
@@ -232,13 +232,13 @@ export default function DesignDetail({ designId, basePath = '/dashboard/designs'
           <LoadingBlock />
         ) : versions.error ? (
           <Alert className="m-6">{versions.error}</Alert>
-        ) : !versions.data?.length ? (
+        ) : !versions.items.length ? (
           <EmptyState icon={History} title="No versions yet" description="A version is saved automatically every time the quotation PDF is downloaded." />
         ) : (
           <Table>
             <thead><tr><Th>Downloaded</Th><Th>By</Th><Th className="text-right">System</Th><Th className="text-right">Value</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {versions.data.map((v) => (
+              {versions.items.map((v) => (
                 <Tr key={v.id}>
                   <Td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5 text-slate-700"><Clock className="h-3.5 w-3.5 text-slate-400" />{formatDateTime(v.createdAt)}</span></Td>
                   <Td>{v.createdBy?.name || v.createdBy?.email || 'System'}</Td>
@@ -262,6 +262,7 @@ export default function DesignDetail({ designId, basePath = '/dashboard/designs'
             </tbody>
           </Table>
         )}
+        {!versions.loading && versions.items.length > 0 && <TablePagination page={versions.page} totalPages={versions.totalPages} total={versions.total} pageSize={versions.limit} onPageChange={versions.setPage} />}
       </Card>
 
       {preview && <PdfPreviewModal url={preview} onClose={() => setPreview(null)} />}

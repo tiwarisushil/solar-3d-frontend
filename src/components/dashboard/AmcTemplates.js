@@ -27,12 +27,14 @@ import {
   RichTextContent,
   RichTextEditor,
   Table,
+  TablePagination,
   Td,
   Textarea,
   Th,
   Tr,
   showError,
   toast,
+  usePagedItems,
 } from '../kit';
 import { richTextIsEmpty } from '@/lib/pdfRichText';
 import { sanitizeRichHtml, toRichHtml } from '@/lib/richText';
@@ -231,6 +233,7 @@ export default function AmcTemplates({ canEditMasters = true, orgMasters = false
       optional: rows.filter((r) => r.kind === 'optional').length,
     };
   }, [rows]);
+  const schedulePage = usePagedItems(sorted);
 
   const closeModal = () => { setModal(null); setModalError(''); };
   const closeConfirm = () => { setConfirm(null); setModalError(''); };
@@ -380,11 +383,11 @@ export default function AmcTemplates({ canEditMasters = true, orgMasters = false
               </tr>
             </thead>
             <tbody>
-              {sorted.map((r, i) => {
+              {schedulePage.rows.map((r, i) => {
                 const criteriaCount = criteriaFromText(r.criteriaText).length;
                 return (
                   <Tr key={r.key}>
-                    <Td className="text-center text-xs font-medium text-slate-400 tabular-nums">{i + 1}</Td>
+                    <Td className="text-center text-xs font-medium text-slate-400 tabular-nums">{(schedulePage.pager.page - 1) * schedulePage.pager.pageSize + i + 1}</Td>
                     <Td>
                       <div className="font-medium text-slate-900">{r.name}</div>
                       {descriptionPreview(r.description) && (
@@ -441,6 +444,7 @@ export default function AmcTemplates({ canEditMasters = true, orgMasters = false
             </tbody>
           </Table>
         )}
+        <TablePagination {...schedulePage.pager} />
       </Card>
 
       {modal && (

@@ -21,7 +21,8 @@ import { defaultTaxRate, taxIdName, taxName } from '@/lib/tax';
 
 const today = () => new Date().toISOString().slice(0, 10);
 let seq = 0;
-const blankLine = () => ({ key: `l${++seq}`, productId: '', name: '', detail: '', hsn: '', unit: 'Nos', gstPercent: defaultTaxRate(), priceType: 'retail', qty: 1, batch: '', serials: [] });
+const blankLine = (priceType) => ({ key: `l${++seq}`, productId: '', name: '', detail: '', hsn: '', unit: 'Nos', gstPercent: defaultTaxRate(), priceType, qty: 1, batch: '', serials: [] });
+const BILL_PRICE_TYPES = PRICE_TYPES.filter(({ id }) => id !== 'base');
 
 const cell = billDoc.field;
 
@@ -61,7 +62,8 @@ export default function EwayBillModal({ open, onClose, party, partyName, clientA
   const { data: categories } = useResource(open ? '/api/categories' : null);
   const { data: charges } = useResource(open ? '/api/installation-charges' : null);
   const { stock, loadStock } = useStockCache();
-  const [lines, setLines] = useState([blankLine()]);
+  const [billPriceType, setBillPriceType] = useState('retail');
+  const [lines, setLines] = useState(() => [blankLine(billPriceType)]);
   const [services, setServices] = useState([]);
   const [discountActive, setDiscountActive] = useState(false);
   const [discount, setDiscount] = useState(0);
@@ -117,7 +119,11 @@ export default function EwayBillModal({ open, onClose, party, partyName, clientA
   const doneItems = goodsItems.filter((it) => it.left <= 0).length;
 
   const setLine = (i, patch) => setLines((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
-  const removeLine = (i) => setLines((rows) => (rows.length <= 1 ? [blankLine()] : rows.filter((_, j) => j !== i)));
+  const removeLine = (i) => setLines((rows) => (rows.length <= 1 ? [blankLine(billPriceType)] : rows.filter((_, j) => j !== i)));
+  const changeBillPriceType = (priceType) => {
+    setBillPriceType(priceType);
+    setLines((rows) => rows.map((line) => ({ ...line, priceType })));
+  };
   /** What a line carries once linked to product `p`: name, details, HSN, unit and GST from the catalog. */
   const linked = (p, qty) => ({
     productId: p.id,
@@ -144,7 +150,7 @@ export default function EwayBillModal({ open, onClose, party, partyName, clientA
     const qty = Math.min(item.left || item.needed, p.stock > 0 ? p.stock : item.left || item.needed);
     const spare = lines.findIndex((l) => !l.productId);
     const at = spare >= 0 ? spare : lines.length;
-    setLines((rows) => (spare >= 0 ? rows.map((r, j) => (j === spare ? { ...r, ...linked(p, qty) } : r)) : [...rows, { ...blankLine(), ...linked(p, qty) }]));
+    setLines((rows) => (spare >= 0 ? rows.map((r, j) => (j === spare ? { ...r, ...linked(p, qty) } : r)) : [...rows, { ...blankLine(billPriceType), ...linked(p, qty) }]));
     loadStock(p);
     if (p.isSerialized) setPickLine(at);
   };
@@ -203,6 +209,11 @@ export default function EwayBillModal({ open, onClose, party, partyName, clientA
         error={error}
         onSubmit={submit}
         size="96"
+        headerAction={(
+          <Select aria-label="Bill price list" value={billPriceType} onValue={changeBillPriceType} disabled={busy} className="h-8 w-auto text-sm">
+            {BILL_PRICE_TYPES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </Select>
+        )}
         noValidate
         bodyClassName="gap-5"
       >
@@ -300,7 +311,7 @@ export default function EwayBillModal({ open, onClose, party, partyName, clientA
             </table>
           </div>
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2.5">
-            <Button type="button" size="sm" variant="secondary" icon={Plus} onClick={() => setLines((rows) => [...rows, blankLine()])}>Add product line</Button>
+            <Button type="button" size="sm" variant="secondary" icon={Plus} onClick={() => setLines((rows) => [...rows, blankLine(billPriceType)])}>Add product line</Button>
           </div>
         </BillSection>
 

@@ -9,6 +9,8 @@ import { buildBillPdfBlob } from './billPdf';
 import { buildCreditNotePdfBlob } from './creditNotePdf';
 import { signedFileUrl } from './files';
 
+export const newRequestKey = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
+
 /** Store a generated PDF on the server; retries once (409 = already stored). */
 export async function uploadBillingPdf(path, blob, filename) {
   const post = () => {

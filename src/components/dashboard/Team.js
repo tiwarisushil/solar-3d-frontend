@@ -8,10 +8,12 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { agentRolesOf } from '@/lib/agents';
 import { api, assetUrl } from '@/lib/api';
-import { useResource } from '@/lib/useResource';
-import { Alert, Avatar, Badge, Button, buttonClass, Card, ConfirmDialog, EmptyState, LoadingBlock, Modal, PageHeader, StatCard, Table, Td, Th, Tr, timeAgo, toast, RowMenu } from '../kit';
+import { usePaginatedResource } from '@/lib/useResource';
+import { Alert, Avatar, Badge, Button, buttonClass, Card, ConfirmDialog, EmptyState, LoadingBlock, Modal, PageHeader, StatCard, Table, TablePagination, Td, Th, Tr, timeAgo, toast, RowMenu } from '../kit';
 import { AreaPills, PermissionSummary } from './PermissionEditor';
 import { AccessChip, JobChip } from './StaffEditor';
+
+const PAGE_SIZE = 10;
 
 function Tile({ label, value, sub }) {
   return (
@@ -102,7 +104,8 @@ function StaffDetails({ agent: a, onClose, onEdit }) {
 
 export default function Team() {
   const router = useRouter();
-  const { data, setData, loading, error } = useResource('/api/agents');
+  const { items: agents, loading, error, reload, total, page, totalPages, setPage, meta } = usePaginatedResource('/api/agents', { limit: PAGE_SIZE });
+  const stats = meta.stats || {};
   const addNew = () => router.push('/dashboard/team/new');
   const edit = (a) => router.push(`/dashboard/team/${a.id}/edit`);
   const [modal, setModal] = useState(null);
@@ -114,7 +117,8 @@ export default function Team() {
     setBusy(true);
     try {
       await api(`/api/agents/${modal.agent.id}`, { method: 'DELETE' });
-      setData((list) => list.filter((x) => x.id !== modal.agent.id));
+      if (agents.length === 1 && page > 1) setPage(page - 1);
+      else await reload();
       toast.success('Staff member deleted');
       close();
     } catch (e) {
@@ -134,28 +138,25 @@ export default function Team() {
       {error && <Alert className="mb-6">{error}</Alert>}
       <TwoKindsExplainer />
 
-      {data?.length > 0 && (() => {
-        const sum = (k) => data.reduce((n, a) => n + (a.stats?.[k] || 0), 0);
-        return (
+      {total > 0 && (
           <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <StatCard label="Open tasks" value={sum('open')} icon={ClipboardList} hint={`${sum('inProgress')} in progress · ${sum('pending')} pending`} />
-            <StatCard label="Done · last 7 days" value={sum('done7')} icon={CheckCircle2} />
-            <StatCard label="Done · last 30 days" value={sum('done30')} icon={CheckCircle2} />
-            <StatCard label="Done · last 90 days" value={sum('done90')} icon={CheckCircle2} />
+            <StatCard label="Open tasks" value={stats.open ?? 0} icon={ClipboardList} hint={`${stats.inProgress ?? 0} in progress · ${stats.pending ?? 0} pending`} />
+            <StatCard label="Done · last 7 days" value={stats.done7 ?? 0} icon={CheckCircle2} />
+            <StatCard label="Done · last 30 days" value={stats.done30 ?? 0} icon={CheckCircle2} />
+            <StatCard label="Done · last 90 days" value={stats.done90 ?? 0} icon={CheckCircle2} />
           </div>
-        );
-      })()}
+      )}
 
       <Card className="overflow-hidden">
-        {loading ? <LoadingBlock /> : !data?.length ? (
-          <EmptyState icon={UserCog} title="No staff yet" description="Add your surveyors, installers and electricians, then assign installation steps to them.">
-            <Button variant="primary" icon={Plus} onClick={addNew}>Add staff member</Button>
+        {loading ? <LoadingBlock /> : !agents.length ? (
+          <EmptyState icon={UserCog} title={page > 1 ? 'No staff on this page' : 'No staff yet'} description={page > 1 ? undefined : 'Add your surveyors, installers and electricians, then assign installation steps to them.'}>
+            {page > 1 ? <Button onClick={() => setPage(1)}>Back to first page</Button> : <Button variant="primary" icon={Plus} onClick={addNew}>Add staff member</Button>}
           </EmptyState>
         ) : (
           <Table>
             <thead><tr><Th>Staff</Th><Th><span className="text-amber-700">Job title</span></Th><Th><span className="text-violet-700">App access</span></Th><Th className="text-right">Open tasks</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {data.map((a) => (
+              {agents.map((a) => (
                 <Tr key={a.id} className="cursor-pointer" onClick={() => setModal({ type: 'details', agent: a })}>
                   <Td>
                     <div className="flex items-center gap-3">
@@ -198,10 +199,11 @@ export default function Team() {
             </tbody>
           </Table>
         )}
+        {!loading && agents.length > 0 && <TablePagination page={page} totalPages={totalPages} total={total} pageSize={PAGE_SIZE} onPageChange={setPage} />}
       </Card>
       <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500"><KeyRound className="h-3.5 w-3.5" /> Staff sign in on the same sign-in page as you. To reset a password, edit them and set a new one.</p>
 
-      {modal?.type === 'details' && <StaffDetails agent={data?.find((x) => x.id === modal.agent.id) || modal.agent} onClose={close} onEdit={() => edit(modal.agent)} />}
+      {modal?.type === 'details' && <StaffDetails agent={agents.find((x) => x.id === modal.agent.id) || modal.agent} onClose={close} onEdit={() => edit(modal.agent)} />}
       <ConfirmDialog open={modal?.type === 'delete'} onClose={close} onConfirm={remove} busy={busy} error={modalError} title="Delete this staff member?" confirmLabel="Delete staff member">
         <b className="text-slate-900">{modal?.agent?.name}</b> will no longer be able to sign in{modal?.agent?.openSteps ? <>, and their <b className="text-slate-900">{modal.agent.openSteps} open step{modal.agent.openSteps > 1 ? 's' : ''}</b> will become unassigned</> : ''}. Activity logs keep their name. To pause access instead, mark them inactive.
       </ConfirmDialog>

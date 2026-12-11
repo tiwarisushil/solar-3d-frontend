@@ -46,7 +46,7 @@ export const hasChallan = (ewayBill) => ewayBill?.withChallan !== false && chall
 /** Build the bill PDF bytes. `client` is the client record. */
 export async function buildEwayBillPdfBlob({ ewayBill, company = {}, client = {}, currency = 'INR' }) {
   const brand = await loadBranding(company);
-  const { company: co, client: cl, money } = ctx(company, client, currency);
+  const { company: co, client: cl, money } = ctx(company, ewayBill.billTo || client, currency);
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   doc.setProperties({ title: `Bill ${ewayBill.ewayNo}`, author: co.name, subject: `Bill for ${cl.name || 'client'}`, creator: co.name });
 
@@ -96,7 +96,7 @@ export async function buildEwayBillPdfBlob({ ewayBill, company = {}, client = {}
  */
 export async function buildChallanPdfBlob({ ewayBill, company = {}, client = {}, currency = 'INR' }) {
   const brand = await loadBranding(company);
-  const { company: co, client: cl } = ctx(company, client, currency);
+  const { company: co, client: cl } = ctx(company, ewayBill.billTo || client, currency);
   const challanNo = challanNoOf(ewayBill.ewayNo);
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   doc.setProperties({ title: `Delivery challan ${challanNo}`, author: co.name, subject: `Delivery challan for ${cl.name || 'client'}`, creator: co.name });

@@ -12,7 +12,7 @@ import { formatMoney } from '@/lib/energy';
 import { useCan } from '@/lib/useCan';
 import { useSession } from '@/lib/session';
 import { useResource } from '@/lib/useResource';
-import { Alert, Button, Card, CardHeader, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, LoadingBlock, NumField, PageHeader, Select, Table, Td, Th, Tr, capName, cx, formatDate, toast } from '../kit';
+import { Alert, Button, Card, CardHeader, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, LoadingBlock, NumField, PageHeader, Select, Table, TablePagination, Td, Th, Tr, capName, cx, formatDate, toast, usePagedItems } from '../kit';
 import ExpenseForm from './ExpenseForm';
 import ProjectPnl from './ProjectPnl';
 import { BudgetMeter } from './shared';
@@ -70,6 +70,7 @@ export default function ExpenseDetail({ id, basePath = '/dashboard/expenses' }) 
   const currency = useSession((s) => s.company?.currency) || 'INR';
   const money = (v) => formatMoney(v, currency, { decimals: 2 });
   const { data, loading, error, reload } = useResource(`/api/expenses/design/${id}`);
+  const { rows, pager } = usePagedItems(data?.items);
   useBreadcrumb(capName(data?.design?.name));
   const [editing, setEditing] = useState(null); // an expense, or {} for a new one
   const [budgeting, setBudgeting] = useState(false);
@@ -151,7 +152,7 @@ export default function ExpenseDetail({ id, basePath = '/dashboard/expenses' }) 
           <Table>
             <thead><tr><Th>Date</Th><Th>Reason</Th><Th>Bill</Th><Th>Entered by</Th><Th className="text-right">Amount</Th><Th className="text-right"><span className="sr-only">Actions</span></Th></tr></thead>
             <tbody>
-              {items.map((e) => (
+              {rows.map((e) => (
                 <Tr key={e.id}>
                   <Td className="whitespace-nowrap text-slate-500">{formatDate(e.spentOn)}</Td>
                   <Td className="max-w-[420px] text-slate-900">
@@ -181,6 +182,7 @@ export default function ExpenseDetail({ id, basePath = '/dashboard/expenses' }) 
             </tbody>
           </Table>
         )}
+        <TablePagination {...pager} />
       </Card>
 
       {budgeting && <BudgetForm budget={budget} design={design} designId={id} money={money} onClose={() => setBudgeting(false)} onSaved={() => { setBudgeting(false); reload(); }} />}

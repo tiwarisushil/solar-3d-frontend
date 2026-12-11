@@ -6,7 +6,7 @@ import { Pencil, Plus, Trash2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useResource } from '@/lib/useResource';
-import { Alert, Button, Card, ConfirmDialog, EmptyState, FormField, FormModal, Input, LoadingBlock, PageHeader, Table, Td, Th, Tr, toast, RowMenu } from '../kit';
+import { Alert, Button, Card, ConfirmDialog, EmptyState, FormField, FormModal, Input, LoadingBlock, PageHeader, Table, TablePagination, Td, Th, Tr, toast, RowMenu, usePagedItems } from '../kit';
 import { defaultTaxRate, taxName } from '@/lib/tax';
 
 function ChargeForm({ charge, onClose, onSaved }) {
@@ -55,6 +55,7 @@ function ChargeForm({ charge, onClose, onSaved }) {
 
 export default function InstallationCharges() {
   const { data, setData, loading, error } = useResource('/api/installation-charges');
+  const { rows, pager } = usePagedItems(data);
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState('');
@@ -94,7 +95,7 @@ export default function InstallationCharges() {
           <Table>
             <thead><tr><Th>Charge</Th><Th>Description</Th><Th>SAC</Th><Th className="text-right">{taxName()}</Th><Th className="text-right">Usual price</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {data.map((c) => (
+              {rows.map((c) => (
                 <Tr key={c.id}>
                   <Td className="font-medium text-slate-900">{c.name}</Td>
                   <Td className="max-w-[320px] truncate text-slate-500">{c.description || '—'}</Td>
@@ -117,6 +118,7 @@ export default function InstallationCharges() {
             </tbody>
           </Table>
         )}
+        {!loading && <TablePagination {...pager} />}
       </Card>
 
       {modal?.type === 'form' && <ChargeForm charge={modal.item} onClose={close} onSaved={saved} />}

@@ -7,10 +7,12 @@ import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { openFile } from '@/lib/files';
 import { useCan } from '@/lib/useCan';
-import { useResource } from '@/lib/useResource';
+import { useResource, usePaginatedResource } from '@/lib/useResource';
 import { supplierSchema, useValidation } from '@/lib/validation';
-import { Alert, Button, Card, ConfirmDialog, EmptyState, FormField, FormModal, Input, LoadingBlock, Modal, MultiSelect, PageHeader, Select, Table, Td, Textarea, Th, Tr, formatDate, toast, RowMenu } from '../kit';
+import { Alert, Button, Card, ConfirmDialog, EmptyState, FormField, FormModal, Input, LoadingBlock, Modal, MultiSelect, PageHeader, Select, Table, TablePagination, Td, Textarea, Th, Tr, formatDate, toast, RowMenu } from '../kit';
 import { taxIdName } from '@/lib/tax';
+
+const PAGE_SIZE = 10;
 
 const EMPTY = { name: '', phone: '', email: '', gstNumber: '', address: '', notes: '', categories: [] };
 
@@ -86,16 +88,16 @@ function CategoryChips({ ids = [], names }) {
 
 /** Everything received from one supplier, with the bill of each receipt. */
 function PurchasesModal({ supplier, onClose }) {
-  const { data, loading, error } = useResource(`/api/suppliers/${supplier.id}/purchases`);
+  const { items, loading, error, page, total, totalPages, setPage } = usePaginatedResource(`/api/suppliers/${supplier.id}/purchases`, { limit: PAGE_SIZE });
   return (
     <Modal open onClose={onClose} size="xl" title={`Purchases — ${supplier.name}`} description="Stock received from this supplier, newest first, with the bill uploaded for each receipt.">
-      {loading ? <LoadingBlock /> : error ? <Alert>{error}</Alert> : !data?.length ? (
+      {loading ? <LoadingBlock /> : error ? <Alert>{error}</Alert> : !items.length ? (
         <EmptyState icon={Receipt} title="Nothing received yet" description="Stock received from this supplier shows here, with its bill." />
       ) : (
         <Table>
           <thead><tr><Th>Received</Th><Th>Product</Th><Th>Batch</Th><Th className="text-right">Quantity</Th><Th>Bill</Th></tr></thead>
           <tbody>
-            {data.map((r) => (
+            {items.map((r) => (
               <Tr key={r.id}>
                 <Td className="whitespace-nowrap text-[13px]">{formatDate(r.receivedDate)}</Td>
                 <Td className="max-w-[260px] truncate font-medium text-slate-900">{r.productName || '—'}</Td>
@@ -107,25 +109,26 @@ function PurchasesModal({ supplier, onClose }) {
           </tbody>
         </Table>
       )}
+      {!loading && items.length > 0 && <TablePagination page={page} totalPages={totalPages} total={total} pageSize={PAGE_SIZE} onPageChange={setPage} />}
     </Modal>
   );
 }
 
 export default function Suppliers() {
   const may = useCan();
-  const { data, setData, loading, error } = useResource('/api/suppliers');
   // categories are read with inventory or proposals access; staff who see suppliers only for finances or tasks go without
   const { data: categoryList } = useResource(may('inventory', 'view') || may('proposals', 'view') ? '/api/categories' : null);
   const categoryName = useMemo(() => new Map((categoryList || []).map((c) => [String(c.id), c.name])), [categoryList]);
   const [category, setCategory] = useState('');
-  const shown = useMemo(() => (category ? (data || []).filter((s) => (s.categories || []).map(String).includes(category)) : data || []), [data, category]);
+  const path = category ? `/api/suppliers?${new URLSearchParams({ category })}` : '/api/suppliers';
+  const { items, loading, error, reload, page, total, totalPages, setPage } = usePaginatedResource(path, { limit: PAGE_SIZE });
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState('');
   const close = () => { setModal(null); setModalError(''); };
 
-  const saved = (item, editing) => {
-    setData((list) => (editing ? list.map((x) => (x.id === item.id ? item : x)) : [...(list || []), item].sort((a, b) => a.name.localeCompare(b.name))));
+  const saved = (_item, editing) => {
+    reload();
     toast.success(editing ? 'Supplier updated' : 'Supplier added');
     close();
   };
@@ -133,7 +136,8 @@ export default function Suppliers() {
     setBusy(true);
     try {
       await api(`/api/suppliers/${modal.item.id}`, { method: 'DELETE' });
-      setData((list) => list.filter((x) => x.id !== modal.item.id));
+      if (items.length === 1 && page > 1) setPage(page - 1);
+      else await reload();
       toast.success('Supplier deleted');
       close();
     } catch (e) {
@@ -148,28 +152,25 @@ export default function Suppliers() {
         {may('inventory', 'create') && <Button variant="primary" icon={Plus} onClick={() => setModal({ type: 'form' })}>New supplier</Button>}
       </PageHeader>
       {error && <Alert className="mb-6">{error}</Alert>}
-      {categoryName.size > 0 && data?.length > 0 && (
+      {categoryName.size > 0 && (
         <div className="mb-4 flex items-center gap-3">
           <Select aria-label="Filter by category" value={category} onValue={setCategory} className="w-60">
             <option value="">All categories</option>
             {[...categoryName].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </Select>
-          {category && <span className="text-sm text-slate-500">{shown.length} of {data.length} suppliers</span>}
+          {category && !loading && <span className="text-sm text-slate-500">{total} matching suppliers</span>}
         </div>
       )}
       <Card className="overflow-hidden">
-        {loading ? <LoadingBlock /> : !data?.length ? (
-          <EmptyState icon={Truck} title="No suppliers yet" description="Add the distributors and manufacturers you buy panels, inverters, cables and structures from.">
-            {may('inventory', 'create') && <Button variant="primary" icon={Plus} onClick={() => setModal({ type: 'form' })}>New supplier</Button>}
+        {loading ? <LoadingBlock /> : !items.length ? (
+          <EmptyState icon={Truck} title={page > 1 ? 'No suppliers on this page' : category ? 'No suppliers match' : 'No suppliers yet'} description={page > 1 ? undefined : category ? 'Choose another category or clear the filter.' : 'Add the distributors and manufacturers you buy panels, inverters, cables and structures from.'}>
+            {page > 1 ? <Button onClick={() => setPage(1)}>Back to first page</Button> : !category && may('inventory', 'create') && <Button variant="primary" icon={Plus} onClick={() => setModal({ type: 'form' })}>New supplier</Button>}
           </EmptyState>
         ) : (
           <Table>
             <thead><tr><Th>Supplier</Th><Th>Categories</Th><Th>Contact</Th><Th>{taxIdName()}</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {!shown.length && (
-                <tr><td colSpan={5} className="px-6 py-10 text-center text-sm text-slate-500">No supplier sells {categoryName.get(category) || 'this category'} yet.</td></tr>
-              )}
-              {shown.map((s) => (
+              {items.map((s) => (
                 <Tr key={s.id}>
                   <Td>
                     <div className="max-w-[280px] truncate font-medium text-slate-900">{s.name}</div>
@@ -195,6 +196,7 @@ export default function Suppliers() {
             </tbody>
           </Table>
         )}
+        {!loading && items.length > 0 && <TablePagination page={page} totalPages={totalPages} total={total} pageSize={PAGE_SIZE} onPageChange={setPage} />}
       </Card>
       {modal?.type === 'purchases' && <PurchasesModal supplier={modal.item} onClose={close} />}
       {modal?.type === 'form' && <SupplierForm supplier={modal.item} onClose={close} onSaved={saved} />}

@@ -10,7 +10,7 @@ import { categorySchema, parentCategorySchema, useValidation } from '@/lib/valid
 import { api } from '@/lib/api';
 import { useResource } from '@/lib/useResource';
 import { useCatalogCan } from '@/lib/useCan';
-import { Alert, Badge, Button, Card, CardHeader, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, LoadingBlock, Modal, PageHeader, Select, Table, Td, Th, Tr, buttonClass, cx, toast, RowMenu } from '../kit';
+import { Alert, Badge, Button, Card, CardHeader, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, LoadingBlock, Modal, PageHeader, Select, Table, TablePagination, Td, Th, Tr, buttonClass, cx, toast, RowMenu, usePagedItems } from '../kit';
 import { PRODUCT_TYPES, typeOf } from './CatalogProducts';
 import { ATTRIBUTE_TYPES, MAX_ATTRIBUTES, sortedDefs } from './attributes';
 
@@ -65,6 +65,7 @@ const attrTypeLabel = (id) => ATTRIBUTE_TYPES.find((t) => t.id === id)?.label ||
 
 function CategoryDetails({ category, parents, catalogPath, canEdit, canDelete, onClose, onEdit, onDelete }) {
   const attrs = sortedDefs(category);
+  const attrPage = usePagedItems(attrs);
   const parent = category.parent ? parents.find((p) => p.id === category.parent) : null;
   const designer = DESIGNER_TYPES.has(typeOf(category));
   return (
@@ -113,7 +114,7 @@ function CategoryDetails({ category, parents, catalogPath, canEdit, canDelete, o
         <Table>
           <thead><tr><Th>Name</Th><Th>Type</Th><Th>Required</Th><Th>Choices</Th></tr></thead>
           <tbody>
-            {attrs.map((a) => (
+            {attrPage.rows.map((a) => (
               <Tr key={a.key}>
                 <Td className="font-medium text-slate-900">{a.label}</Td>
                 <Td className="text-slate-600">{attrTypeLabel(a.dataType)}</Td>
@@ -126,6 +127,7 @@ function CategoryDetails({ category, parents, catalogPath, canEdit, canDelete, o
       ) : (
         <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50/80 px-4 py-6 text-center text-sm text-slate-500">No attributes yet — optional specs like capacity or phase.</p>
       )}
+      <TablePagination {...attrPage.pager} />
     </Modal>
   );
 }
@@ -219,6 +221,8 @@ export default function Categories({ catalogPath = '/dashboard/catalog' }) {
   const { data, setData, loading, error } = useResource('/api/categories');
   const parentsResource = useResource('/api/parent-categories');
   const parents = parentsResource.data || [];
+  const parentPage = usePagedItems(parents);
+  const categoryPage = usePagedItems(data);
   const parentName = new Map(parents.map((p) => [p.id, p.name]));
   const childrenOf = (id) => (data || []).filter((c) => c.parent === id);
   const [modal, setModal] = useState(null);
@@ -298,7 +302,8 @@ export default function Categories({ catalogPath = '/dashboard/catalog' }) {
           <Table>
             <thead><tr><Th className="w-10">#</Th><Th>Parent category</Th><Th>Categories</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {parents.map((p, i) => {
+              {parentPage.rows.map((p, offset) => {
+                const i = (parentPage.pager.page - 1) * parentPage.pager.pageSize + offset;
                 const children = childrenOf(p.id);
                 return (
                   <Tr key={p.id}>
@@ -331,6 +336,7 @@ export default function Categories({ catalogPath = '/dashboard/catalog' }) {
             </tbody>
           </Table>
         )}
+        {!parentsResource.loading && <TablePagination {...parentPage.pager} />}
       </Card>
 
       <Card className="overflow-hidden">
@@ -343,7 +349,9 @@ export default function Categories({ catalogPath = '/dashboard/catalog' }) {
           <Table>
             <thead><tr><Th className="w-10">#</Th><Th>Category</Th><Th>Parent category</Th><Th className="text-right">Products</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
-              {data.map((c, i) => (
+              {categoryPage.rows.map((c, offset) => {
+                const i = (categoryPage.pager.page - 1) * categoryPage.pager.pageSize + offset;
+                return (
                   <Tr key={c.id}>
                     <Td className="text-slate-400 tabular-nums">{i + 1}</Td>
                     <Td>
@@ -373,10 +381,12 @@ export default function Categories({ catalogPath = '/dashboard/catalog' }) {
                       </div>
                     </Td>
                   </Tr>
-              ))}
+                );
+              })}
             </tbody>
           </Table>
         )}
+        {!loading && <TablePagination {...categoryPage.pager} />}
       </Card>
 
       {modal?.type === 'detail' && (

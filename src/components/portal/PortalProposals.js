@@ -6,12 +6,13 @@ import Link from 'next/link';
 import { formatMoney } from '@/lib/energy';
 import { useSession } from '@/lib/session';
 import { useResource } from '@/lib/useResource';
-import { Alert, Badge, Card, EmptyState, LoadingBlock, PageHeader, Table, Td, Th, Tr, buttonClass, timeAgo } from '../kit';
+import { Alert, Badge, Card, EmptyState, LoadingBlock, PageHeader, Table, TablePagination, Td, Th, Tr, buttonClass, timeAgo, usePagedItems } from '../kit';
 import { DesignStatusBadge } from '../dashboard/shared';
 
 export default function PortalProposals() {
   const { user, company } = useSession();
   const { data, loading, error } = useResource('/api/portal/proposals');
+  const { rows, pager } = usePagedItems(data);
   const money = (v) => formatMoney(v, company?.currency);
 
   return (
@@ -34,7 +35,7 @@ export default function PortalProposals() {
           <Table>
             <thead><tr><Th>Proposal</Th><Th>Status</Th><Th className="text-right">System</Th><Th className="text-right">Price</Th><Th className="text-right">Yet to be billed</Th><Th>Updated</Th><Th className="text-right">View</Th></tr></thead>
             <tbody>
-              {data.map((p) => (
+              {rows.map((p) => (
                 <Tr key={p.id}>
                   <Td className="font-medium text-slate-900">
                     <div className="flex flex-wrap items-center gap-2">
@@ -55,6 +56,7 @@ export default function PortalProposals() {
             </tbody>
           </Table>
         )}
+        {!loading && <TablePagination {...pager} />}
       </Card>
     </>
   );

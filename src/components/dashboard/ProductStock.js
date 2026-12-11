@@ -10,7 +10,7 @@ import { openFile } from '@/lib/files';
 import { useCan } from '@/lib/useCan';
 import { useResource } from '@/lib/useResource';
 import { batchUpdateSchema, stockReceiveSchema, useValidation } from '@/lib/validation';
-import { Alert, Badge, Button, Card, CardHeader, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, LoadingBlock, Select, Table, TablePagination, Td, Textarea, Th, Tr, cx, formatDate, toast } from '../kit';
+import { Alert, Badge, Button, Card, CardHeader, ConfirmDialog, EmptyState, FormField, FormModal, IconButton, Input, LoadingBlock, Select, Table, TablePagination, Td, Textarea, Th, Tr, cx, formatDate, toast, usePagedItems } from '../kit';
 import { SupplierForm } from './Suppliers';
 import SerialRange from './SerialRange';
 import { taxName } from '@/lib/tax';
@@ -41,14 +41,16 @@ function BatchForm({ product, batch, currency, onClose, onSaved, onVoided }) {
     return (rows || []).slice().sort((a, b) => a.serialNo.localeCompare(b.serialNo, undefined, { sensitivity: 'base' }));
   }, [batchUnits.data]);
   const inStockUnits = useMemo(() => lotSerials.filter((u) => u.status === 'inStock'), [lotSerials]);
-  const [keptIds, setKeptIds] = useState(() => new Set());
+  const [previousUnits, setPreviousUnits] = useState(inStockUnits);
+  const [keptIds, setKeptIds] = useState(() => new Set(inStockUnits.map((u) => u.id)));
   const [voidOpen, setVoidOpen] = useState(false);
   const [voidBusy, setVoidBusy] = useState(false);
   const [voidError, setVoidError] = useState('');
-  const inStockKey = inStockUnits.map((u) => u.id).join(',');
-  useEffect(() => {
+  // Clear pending removals when the server refreshes the batch's units.
+  if (previousUnits !== inStockUnits) {
+    setPreviousUnits(inStockUnits);
     setKeptIds(new Set(inStockUnits.map((u) => u.id)));
-  }, [inStockKey, inStockUnits]);
+  }
   const removeIds = useMemo(() => inStockUnits.filter((u) => !keptIds.has(u.id)).map((u) => u.id), [inStockUnits, keptIds]);
   const hasBlockedUnits = lotSerials.some((u) => u.status === 'sold' || u.status === 'installed' || u.status === 'returned');
   const canVoidLot = editing && inactive && (
@@ -394,6 +396,7 @@ function BatchForm({ product, batch, currency, onClose, onSaved, onVoided }) {
 export function BatchesCard({ product, batches, money, currency, onChanged, stockEditable = true }) {
   const may = useCan();
   const { data, loading, error } = batches;
+  const { rows, pager } = usePagedItems(data);
   const [modal, setModal] = useState(null);
   const mfg = (b) => (b.mfgDate ? formatDate(b.mfgDate) : b.mfgYear || '—');
   const canReceive = may('inventory', 'create') && stockEditable;
@@ -427,7 +430,7 @@ export function BatchesCard({ product, batches, money, currency, onChanged, stoc
             </tr>
           </thead>
           <tbody>
-            {data.map((b) => (
+            {rows.map((b) => (
               <Tr key={b.id}>
                 <Td>
                   <div className="font-medium text-slate-900">{b.batchNo || '—'}</div>
@@ -450,6 +453,7 @@ export function BatchesCard({ product, batches, money, currency, onChanged, stoc
           </tbody>
         </Table>
       )}
+      {!loading && !error && <TablePagination {...pager} />}
       {modal && (
         <BatchForm
           product={product}

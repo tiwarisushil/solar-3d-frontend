@@ -8,8 +8,8 @@ import { api, assetUrl } from '@/lib/api';
 import { can } from '@/lib/permissions';
 import { formatMoney } from '@/lib/energy';
 import { useSession } from '@/lib/session';
-import { useResource } from '@/lib/useResource';
-import { Alert, Avatar, Badge, Button, Card, ConfirmDialog, EmptyState, FormField, IconButton, Input, LoadingBlock, PageHeader, RowMenu, Select, Table, Td, Textarea, Th, Tr, buttonClass, capName, cx, formatDate, openStoredFile, timeAgo, toast } from '@/components/kit';
+import { useResource, usePaginatedResource } from '@/lib/useResource';
+import { Alert, Avatar, Badge, Button, Card, ConfirmDialog, EmptyState, FormField, IconButton, Input, LoadingBlock, PageHeader, RowMenu, Select, Table, TablePagination, Td, Textarea, Th, Tr, buttonClass, capName, cx, formatDate, openStoredFile, timeAgo, toast } from '@/components/kit';
 import ClientCredentials from './ClientCredentials';
 import ClientRelated, { AREA_TONE, ClientMoneyCard, SideHeading, useClientOverview } from './ClientRelated';
 import { DESIGN_STATUSES, GRID_TYPE_LABEL, NewDesignModal, PROJECT_TYPE_LABEL, ROOF_TYPE_LABEL, designHref } from './shared';
@@ -36,7 +36,7 @@ export default function ClientDetail({ id, basePath = '/dashboard/clients', bill
   const clientResource = useResource(`/api/clients/${id}`);
   const overview = useClientOverview(id); // installations, money, loans, AMC… shared by the side column and the blocks below
   useBreadcrumb(capName(clientResource.data?.name));
-  const designsResource = useResource(canViewDesigns ? `/api/designs?client=${id}&limit=200` : null);
+  const designsResource = usePaginatedResource(canViewDesigns ? `/api/designs?client=${id}` : null);
   const [modal, setModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState('');
@@ -44,7 +44,7 @@ export default function ClientDetail({ id, basePath = '/dashboard/clients', bill
 
   const client = clientResource.data;
 
-  const clientDesigns = designsResource.data?.items || [];
+  const clientDesigns = designsResource.items;
 
   const close = () => {
     setModal(null);
@@ -291,6 +291,7 @@ export default function ClientDetail({ id, basePath = '/dashboard/clients', bill
                 </tbody>
               </Table>
             )}
+            {!designsResource.loading && clientDesigns.length > 0 && <TablePagination page={designsResource.page} totalPages={designsResource.totalPages} total={designsResource.total} pageSize={designsResource.limit} onPageChange={designsResource.setPage} />}
           </Card>
           )}
         </div>

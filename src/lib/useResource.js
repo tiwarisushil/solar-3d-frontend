@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import { useSession } from './session.js';
 
@@ -88,37 +88,46 @@ export function usePagedResource(path, { limit = 50 } = {}) {
 /** Page-by-page list (`{ items, total, page, limit }`). Replaces rows when the page changes (for table footers with Prev/Next). */
 export function usePaginatedResource(path, { limit = 10 } = {}) {
   const companyId = useSession((s) => s.company?.id);
-  const key = `${companyId || ''}|${path || ''}`;
+  const key = `${companyId || ''}|${limit}|${path || ''}`;
+  const [previousKey, setPreviousKey] = useState(key);
   const [page, setPage] = useState(1);
-  const [state, setState] = useState({ key, items: [], total: 0, loading: true, error: '' });
+  const [state, setState] = useState({ key, page: null, items: [], total: 0, meta: {}, error: '' });
+  const latestRequest = useRef(0);
 
-  useEffect(() => {
+  if (previousKey !== key) {
+    setPreviousKey(key);
     setPage(1);
-  }, [key]);
+  }
 
   const fetchPage = useCallback(
     async (p) => {
-      if (!path) return setState({ key, items: [], total: 0, loading: false, error: '' });
+      if (!path) return;
+      const request = ++latestRequest.current;
       const sep = path.includes('?') ? '&' : '?';
-      try {
-        const res = await api(`${path}${sep}page=${p}&limit=${limit}`);
-        setState({ key, items: res.items || [], total: res.total ?? 0, loading: false, error: '' });
-      } catch (e) {
-        setState({ key, items: [], total: 0, loading: false, error: e.message });
-      }
+      return api(`${path}${sep}page=${p}&limit=${limit}`).then(
+        ({ items = [], total = 0, ...meta }) => {
+          if (request !== latestRequest.current) return;
+          setState({ key, page: p, items: items || [], total: total ?? 0, meta, error: '' });
+        },
+        (e) => {
+          if (request !== latestRequest.current) return;
+          setState({ key, page: p, items: [], total: 0, meta: {}, error: e.message });
+        },
+      );
     },
     [path, limit, key],
   );
 
   useEffect(() => {
-    setState((s) => (s.key === key ? { ...s, loading: true } : { key, items: [], total: 0, loading: true, error: '' }));
     fetchPage(page);
-  }, [fetchPage, page, key]);
+    return () => { latestRequest.current += 1; };
+  }, [fetchPage, page]);
 
   const current = state.key === key;
   const items = current ? state.items : [];
   const total = current ? state.total : 0;
   const totalPages = Math.max(1, Math.ceil(total / limit) || 1);
+  const loading = Boolean(path) && (!current || state.page !== page);
 
   const reload = useCallback(() => fetchPage(page), [fetchPage, page]);
 
@@ -131,8 +140,9 @@ export function usePaginatedResource(path, { limit = 10 } = {}) {
     setPage,
     limit,
     totalPages,
-    loading: current ? state.loading : true,
-    error: current ? state.error : '',
+    meta: current ? state.meta : {},
+    loading,
+    error: current && !loading ? state.error : '',
     reload,
     setItems,
   };

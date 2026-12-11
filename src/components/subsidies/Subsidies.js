@@ -3,29 +3,30 @@
 // Every proposal bought on a subsidy: where its subsidy stands in the company's subsidy steps.
 import { BadgeIndianRupee, ExternalLink, ListChecks, Search } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { formatMoney } from '@/lib/energy';
 import { useSession } from '@/lib/session';
 import { mastersHref } from '@/lib/tenant';
 import { useCan } from '@/lib/useCan';
-import { useResource } from '@/lib/useResource';
-import { Alert, Card, EmptyState, Input, LoadingBlock, PageHeader, Select, Table, Td, Th, Tr, buttonClass, capName, timeAgo } from '../kit';
+import { usePaginatedResource } from '@/lib/useResource';
+import { Alert, Card, EmptyState, Input, LoadingBlock, PageHeader, Select, Table, TablePagination, Td, Th, Tr, buttonClass, capName, timeAgo } from '../kit';
 import { Progress, currentStep } from '../installations/shared';
 import { SUBSIDY_STATUSES, SubsidyStatusBadge } from './shared';
+
+const PAGE_SIZE = 10;
 
 export default function Subsidies({ basePath = '/dashboard/subsidies', designsPath = '/dashboard/designs', stepsPath = '/dashboard/masters?tab=subsidy-steps' }) {
   const { company, user } = useSession();
   const may = useCan();
-  const { data, loading, error } = useResource('/api/subsidies');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('all');
   const stepsLink = mastersHref(user, 'subsidy-steps');
-
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (data || []).filter((l) => (status === 'all' || l.status === status) && (!q || `${l.design?.name} ${l.client?.name} ${l.client?.phone} ${l.client?.email} ${l.scheme} ${l.applicationNo}`.toLowerCase().includes(q)));
-  }, [data, query, status]);
-  const filtered = Boolean(query.trim() || status !== 'all');
+  const filters = new URLSearchParams();
+  if (query.trim()) filters.set('q', query.trim());
+  if (status !== 'all') filters.set('status', status);
+  const listPath = filters.size ? `/api/subsidies?${filters}` : '/api/subsidies';
+  const { items: rows, loading, error, total, page, setPage, totalPages } = usePaginatedResource(listPath, { limit: PAGE_SIZE });
+  const filtered = filters.size > 0;
 
   return (
     <>
@@ -48,14 +49,14 @@ export default function Subsidies({ basePath = '/dashboard/subsidies', designsPa
         {loading ? <LoadingBlock /> : !rows.length ? (
           <EmptyState
             icon={BadgeIndianRupee}
-            title={filtered || data?.length ? 'No subsidies match' : 'No subsidies yet'}
-            description={filtered || data?.length ? 'Try a different search or status.' : 'Turn on “Subsidy” when creating a proposal, or on the proposal’s page, and it appears here.'}
+            title={page > 1 ? 'No subsidies on this page' : filtered ? 'No subsidies match' : 'No subsidies yet'}
+            description={page > 1 ? undefined : filtered ? 'Try a different search or status.' : 'Turn on “Subsidy” when creating a proposal, or on the proposal’s page, and it appears here.'}
           >
-            {!data?.length && may('proposals', 'view') && <Link href={designsPath} className={buttonClass({ variant: 'primary' })}>Go to proposals</Link>}
+            {page > 1 ? <button type="button" className={buttonClass()} onClick={() => setPage(1)}>Back to first page</button> : !filtered && may('proposals', 'view') && <Link href={designsPath} className={buttonClass({ variant: 'primary' })}>Go to proposals</Link>}
           </EmptyState>
         ) : (
           <Table>
-            <thead><tr><Th>Proposal</Th><Th>Scheme</Th><Th className="text-right">Expected</Th><Th className="text-right">Received</Th><Th>Status</Th><Th>Progress</Th><Th>Current step</Th><Th>Updated</Th><Th className="text-right">Actions</Th></tr></thead>
+            <thead><tr><Th>Proposal</Th><Th className="text-right">Expected</Th><Th className="text-right">Received</Th><Th>Status</Th><Th>Progress</Th><Th>Current step</Th><Th>Updated</Th><Th className="text-right">Actions</Th></tr></thead>
             <tbody>
               {rows.map((l) => {
                 const step = l.status === 'in_progress' ? currentStep(l) : null;
@@ -64,10 +65,6 @@ export default function Subsidies({ basePath = '/dashboard/subsidies', designsPa
                     <Td>
                       <Link href={`${basePath}/${l.id}`} className="block max-w-[260px] truncate font-medium text-slate-900 hover:text-brand">{capName(l.design?.name) || 'Proposal'}</Link>
                       <div className="max-w-[260px] truncate text-xs text-slate-500">{[l.client?.name, l.client?.phone].filter(Boolean).join(' · ')}</div>
-                    </Td>
-                    <Td>
-                      <div className="text-slate-900">{l.scheme || <span className="text-slate-400">—</span>}</div>
-                      {l.applicationNo && <div className="text-xs text-slate-500">{l.applicationNo}</div>}
                     </Td>
                     <Td className="text-right whitespace-nowrap tabular-nums text-slate-900">{(l.centralAmount || l.stateAmount) ? formatMoney((l.centralAmount || 0) + (l.stateAmount || 0), company?.currency, { decimals: 0 }) : <span className="text-slate-400">—</span>}</Td>
                     <Td className="text-right whitespace-nowrap tabular-nums text-slate-900">{l.receivedAmount != null ? formatMoney(l.receivedAmount, company?.currency, { decimals: 0 }) : <span className="text-slate-400">—</span>}</Td>
@@ -82,6 +79,7 @@ export default function Subsidies({ basePath = '/dashboard/subsidies', designsPa
             </tbody>
           </Table>
         )}
+        {!loading && rows.length > 0 && <TablePagination page={page} totalPages={totalPages} total={total} pageSize={PAGE_SIZE} onPageChange={setPage} />}
       </Card>
     </>
   );

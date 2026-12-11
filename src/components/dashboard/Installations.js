@@ -8,11 +8,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { withDateRange } from '@/lib/listDates';
 import { stepPriority } from '@/lib/steps';
-import { useResource, usePagedResource } from '@/lib/useResource';
+import { useResource, usePaginatedResource } from '@/lib/useResource';
 import { useCan } from '@/lib/useCan';
-import { Alert, Badge, Button, Card, DateRangeFilter, EmptyState, FilterNotice, FormField, FormModal, Input, LoadMoreRow, LoadingBlock, PageHeader, Select, Table, Td, Th, Tr, buttonClass, capName, timeAgo } from '../kit';
+import { Alert, Badge, Button, Card, DateRangeFilter, EmptyState, FilterNotice, FormField, FormModal, Input, LoadingBlock, PageHeader, Select, Table, TablePagination, Td, Th, Tr, buttonClass, capName, timeAgo } from '../kit';
 import InstallationViewSwitch from '../installations/InstallationViewSwitch';
 import { Progress, ProjectStatusBadge, currentStep } from '../installations/shared';
+
+const PAGE_SIZE = 10;
 
 /** Pick a design that has no installation yet; its steps come from the company's template. */
 function StartModal({ designs, designId, steps, basePath, workflowPath, onClose }) {
@@ -71,15 +73,20 @@ export default function Installations({ basePath = '/dashboard/installations', w
   const params = useSearchParams();
   const [updatedFrom, setUpdatedFrom] = useState('');
   const [updatedTo, setUpdatedTo] = useState('');
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState(() => (['active', 'completed'].includes(params.get('status')) ? params.get('status') : 'all')); // ?status= from a dashboard link
+  const [step, setStep] = useState('');
   const show = SHOWS[params.get('show')] ? params.get('show') : '';
-  const listPath = useMemo(() => withDateRange(show ? `/api/projects?show=${show}` : '/api/projects', updatedFrom, updatedTo), [show, updatedFrom, updatedTo]);
-  const { items: data, loading, error, hasMore, loadingMore, loadMore, total } = usePagedResource(listPath, { limit: 100 });
+  const filters = new URLSearchParams({ stepNames: '1' });
+  if (show) filters.set('show', show);
+  if (query.trim()) filters.set('q', query.trim());
+  if (status !== 'all') filters.set('status', status);
+  if (step) filters.set('step', step);
+  const listPath = withDateRange(`/api/projects?${filters}`, updatedFrom, updatedTo);
+  const { items: rows, loading, error, total, page, setPage, totalPages, meta } = usePaginatedResource(listPath, { limit: PAGE_SIZE });
   // booked proposals without an installation, worked out by the server (lists are paged, so the page can't know)
   const designs = useResource('/api/designs?installable=1&limit=200');
   const steps = useResource('/api/projects/steps');
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState(() => (['active', 'completed'].includes(params.get('status')) ? params.get('status') : 'all')); // ?status= from a dashboard link
-  const [step, setStep] = useState('all'); // the step an installation is on right now
   const [starting, setStarting] = useState(null);
 
   // /dashboard/installations?start=<designId> — from the Designs table
@@ -92,22 +99,12 @@ export default function Installations({ basePath = '/dashboard/installations', w
     }
   }, [params, router, basePath]);
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (data || []).filter((p) => (status === 'all' || p.status === status) && (step === 'all' || currentStep(p)?.name === step) && (!q || `${p.design?.name} ${p.client?.name} ${p.design?.summary?.address} ${p.steps.map((s) => `${s.assignee?.name || ''} ${s.role || ''}`).join(' ')}`.toLowerCase().includes(q)));
-  }, [data, query, status, step]);
-
-  // this company's step names: its step templates in order, plus any other step name its installations use
-  const stepNames = useMemo(() => {
-    const names = (steps.data || []).map((s) => s.name);
-    for (const p of data || []) for (const st of p.steps || []) if (st.name && !names.includes(st.name)) names.push(st.name);
-    return names;
-  }, [steps.data, data]);
+  const stepNames = [...new Set([...(steps.data || []).map((s) => s.name), ...(meta.stepNames || []), step].filter(Boolean))];
 
   const free = useMemo(() => designs.data?.items || [], [designs.data]);
 
-  const filtered = Boolean(show || query.trim() || status !== 'all' || step !== 'all' || (updatedFrom && updatedTo));
-  const ready = !loading && !designs.loading && !steps.loading;
+  const filtered = Boolean(show || query.trim() || status !== 'all' || step || (updatedFrom && updatedTo));
+  const ready = !designs.loading && !steps.loading;
   const startButton = <Button variant="primary" icon={Plus} disabled={!free.length} title={free.length ? undefined : 'Every proposal already has an installation'} onClick={() => setStarting({})}>Start installation</Button>;
 
   return (
@@ -142,13 +139,13 @@ export default function Installations({ basePath = '/dashboard/installations', w
             <option value="completed">Completed</option>
           </Select>
           <Select aria-label="Filter by current step" value={step} onValue={setStep} className="w-48 shrink-0">
-            <option value="all">Any step</option>
+            <option value="">Any step</option>
             {stepNames.map((n) => <option key={n} value={n}>{n}</option>)}
           </Select>
         </div>
         {loading ? <LoadingBlock /> : !rows.length ? (
-          <EmptyState icon={HardHat} title={filtered || data?.length ? 'No installations match' : 'No installations yet'} description={filtered || data?.length ? 'Try a different search, status, step or date range.' : 'When a client accepts a proposal, start its installation and assign each step to your team.'}>
-            {!data?.length && ready && startButton}
+          <EmptyState icon={HardHat} title={page > 1 ? 'No installations on this page' : filtered ? 'No installations match' : 'No installations yet'} description={page > 1 ? undefined : filtered ? 'Try a different search, status, step or date range.' : 'When a client accepts a proposal, start its installation and assign each step to your team.'}>
+            {page > 1 ? <Button onClick={() => setPage(1)}>Back to first page</Button> : !filtered && ready && may('tasks', 'create') && startButton}
           </EmptyState>
         ) : (
           <Table>
@@ -182,7 +179,7 @@ export default function Installations({ basePath = '/dashboard/installations', w
             </tbody>
           </Table>
         )}
-        <LoadMoreRow hasMore={hasMore} loadingMore={loadingMore} onClick={loadMore} loaded={data?.length || 0} total={total} />
+        {!loading && rows.length > 0 && <TablePagination page={page} totalPages={totalPages} total={total} pageSize={PAGE_SIZE} onPageChange={setPage} />}
       </Card>
 
       {starting && ready && <StartModal designs={free} designId={free.some((d) => d.id === starting.designId) ? starting.designId : undefined} steps={steps.data || []} basePath={basePath} workflowPath={workflowPath} onClose={() => setStarting(null)} />}

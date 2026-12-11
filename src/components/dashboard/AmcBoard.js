@@ -5,17 +5,18 @@
 import { AlertTriangle, ArrowLeftRight, CalendarClock, CalendarDays, Check, CircleCheck, ExternalLink, History, Inbox, Plus, Receipt, Search, Settings2, UserCheck, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { api } from '@/lib/api';
 import { formatMoney } from '@/lib/energy';
 import { useSession } from '@/lib/session';
-import { useResource } from '@/lib/useResource';
+import { useResource, usePaginatedResource } from '@/lib/useResource';
 import { viewInvoiceDocument } from '@/lib/billingDocuments';
-import { Alert, Badge, Button, Card, EmptyState, FormField, Input, LoadingBlock, Modal, PageHeader, RichTextContent, Select, Table, Td, Textarea, Th, Tr, cx, formatDate, showError, toast, FilterNotice } from '../kit';
+import { Alert, Badge, Button, Card, EmptyState, FormField, Input, LoadingBlock, Modal, PageHeader, RichTextContent, Select, Table, TablePagination, Td, Textarea, Th, Tr, cx, formatDate, showError, toast, FilterNotice } from '../kit';
 import AmcPartsInvoiceModal from './AmcPartsInvoiceModal';
 import AmcVisitCreateModal from './AmcVisitCreateModal';
 
 const SOON_DAYS = 7;
+const PAGE_SIZE = 10;
 
 /** Where a visit is in the flow; drives the status badge and the summary tiles. */
 function stageOf(v) {
@@ -46,9 +47,6 @@ function relativeDue(v) {
 }
 
 const isOpen = (v) => v.status !== 'completed';
-const dueThisWeek = (v) => isOpen(v) && v.booked && v.daysLeft != null && v.daysLeft >= 0 && v.daysLeft <= SOON_DAYS;
-const overdue = (v) => isOpen(v) && v.booked && v.daysLeft != null && v.daysLeft < 0;
-const dueToday = (v) => isOpen(v) && v.booked && v.daysLeft === 0;
 /** Lists only reachable from a dashboard link (?view=), shown with a "Showing only" note instead of a tile. */
 const LINKED_VIEWS = { today: 'visits due today', due: 'visits due today or late' };
 const VIEW_IDS = ['open', 'to_assign', 'week', 'overdue', 'reassigned', 'done', ...Object.keys(LINKED_VIEWS)];
@@ -321,7 +319,6 @@ export default function AmcBoard({
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { data, loading, error, reload } = useResource(apiPath);
   const { data: staff } = useResource(canAssign ? '/api/projects/assignees' : null);
 
   const [view, setView] = useState(() => (VIEW_IDS.includes(params.get('view')) ? params.get('view') : 'open')); // ?view= from a dashboard link
@@ -334,45 +331,17 @@ export default function AmcBoard({
   const [assigning, setAssigning] = useState(null);
   const [adding, setAdding] = useState(false); // the "Add visit" dialog
   const [partsFor, setPartsFor] = useState(null); // the visit whose parts are being invoiced
-  const all = useMemo(() => data?.items || [], [data]);
-  // the company's AMC schedule plus any name already on a visit (e.g. one since renamed), so new AMCs are filterable at once
-  const amcNames = useMemo(() => [...new Set([...(data?.amcNames || []), ...all.map((v) => v.name)])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [data, all]);
-  const amcTemplates = useMemo(() => data?.amcTemplates || [], [data]);
-  const counts = useMemo(() => ({
-    open: all.filter(isOpen).length,
-    toAssign: all.filter((v) => ['to_assign', 'blocked'].includes(stageOf(v))).length,
-    week: all.filter(dueThisWeek).length,
-    overdue: all.filter(overdue).length,
-    reassigned: all.filter((v) => v.reassigned).length,
-    done: all.filter((v) => !isOpen(v)).length,
-  }), [all]);
-
-  const projectLabel = projectFilter ? all.find((v) => v.projectId === projectFilter)?.design?.name || 'this installation' : '';
-
-  const rows = useMemo(() => {
-    const byView = {
-      open: isOpen,
-      to_assign: (v) => ['to_assign', 'blocked'].includes(stageOf(v)),
-      week: dueThisWeek,
-      overdue,
-      reassigned: (v) => v.reassigned, // handed from one person to another at least once
-      done: (v) => !isOpen(v),
-      today: dueToday,
-      due: (v) => dueToday(v) || overdue(v),
-    }[view] || (() => true);
-    const q = query.trim().toLowerCase();
-    return all.filter((v) => {
-      if (!byView(v)) return false;
-      if (projectFilter && v.projectId !== projectFilter) return false;
-      if (amcName !== 'all' && v.name !== amcName) return false;
-      if (type === 'free' && !v.free) return false;
-      if (type === 'paid' && v.free) return false;
-      if (staffFilter === 'none' && v.assignee) return false;
-      if (staffFilter !== 'all' && staffFilter !== 'none' && v.assignee?.id !== staffFilter) return false;
-      if (!q) return true;
-      return [v.name, v.client?.name, v.client?.phone, v.design?.name, v.design?.address, v.assignee?.name].filter(Boolean).join(' ').toLowerCase().includes(q);
-    });
-  }, [all, view, query, type, amcName, staffFilter, projectFilter]);
+  const queryParams = new URLSearchParams({ view });
+  if (query.trim()) queryParams.set('q', query.trim());
+  if (type !== 'all') queryParams.set('type', type);
+  if (amcName !== 'all') queryParams.set('name', amcName);
+  if (staffFilter !== 'all') queryParams.set('staff', staffFilter);
+  if (projectFilter) queryParams.set('project', projectFilter);
+  const listPath = `${apiPath}${apiPath.includes('?') ? '&' : '?'}${queryParams}`;
+  const { items: rows, loading, error, reload, total, page, setPage, totalPages, meta } = usePaginatedResource(listPath, { limit: PAGE_SIZE });
+  const { counts = {}, amcTemplates = [], projectLabel = 'this installation' } = meta;
+  const amcNames = [...new Set([...(meta.amcNames || []), ...(amcName === 'all' ? [] : [amcName])])]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
   const assign = async (v, assigneeId) => {
     if (!assigneeId) return;
@@ -388,7 +357,7 @@ export default function AmcBoard({
   };
 
   const activeStaff = (staff || []).filter((s) => s.active);
-  const openVisit = all.find((v) => v.id === openId);
+  const openVisit = rows.find((v) => v.id === openId);
   const filtered = Boolean(query.trim() || type !== 'all' || amcName !== 'all' || staffFilter !== 'all' || projectFilter);
 
   const tiles = [
@@ -415,10 +384,10 @@ export default function AmcBoard({
         )}
       </PageHeader>
       {error && <Alert className="mb-6">{error}</Alert>}
-      {LINKED_VIEWS[view] && <FilterNotice className="mb-4" label={LINKED_VIEWS[view]} count={loading ? null : `${rows.length} visit${rows.length === 1 ? '' : 's'}`} onClear={() => { setView('open'); router.replace(pathname); }} />}
+      {LINKED_VIEWS[view] && <FilterNotice className="mb-4" label={LINKED_VIEWS[view]} count={loading ? null : `${total} visit${total === 1 ? '' : 's'}`} onClear={() => { setView('open'); router.replace(pathname); }} />}
 
       <div className={cx('mb-5 grid grid-cols-2 gap-3', tiles.length === 5 ? 'lg:grid-cols-5' : 'lg:grid-cols-4')}>
-        {tiles.map((t) => <SummaryTile key={t.id} {...t} active={view === t.id} onClick={() => setView(t.id)} />)}
+        {tiles.map((t) => <SummaryTile key={t.id} {...t} value={t.value ?? '—'} active={view === t.id} onClick={() => setView(t.id)} />)}
       </div>
 
       <Card className="overflow-hidden">
@@ -449,7 +418,7 @@ export default function AmcBoard({
               <button type="button" aria-label="Show all installations" onClick={() => setProjectFilter('')} className="grid h-5 w-5 place-items-center rounded-full hover:bg-white/60"><X className="h-3.5 w-3.5" /></button>
             </span>
           )}
-          <span className="ml-auto text-sm text-slate-500 tabular-nums">{rows.length} shown</span>
+          {!loading && <span className="ml-auto text-sm text-slate-500 tabular-nums">{total} matching</span>}
         </div>
 
         {loading ? (
@@ -457,11 +426,13 @@ export default function AmcBoard({
         ) : !rows.length ? (
           <EmptyState
             icon={Inbox}
-            title={filtered ? 'No visits match' : view === 'open' ? 'No open AMC visits' : 'Nothing here'}
-            description={filtered
+            title={page > 1 ? 'No visits on this page' : filtered ? 'No visits match' : view === 'open' ? 'No open AMC visits' : 'Nothing here'}
+            description={page > 1 ? undefined : filtered
               ? 'Try a different search or filter.'
-              : all.length ? 'Pick another tile above to see other visits.' : 'Visits appear when an installation is completed (free visits) or a client books a paid visit.'}
-          />
+              : counts.open || counts.done ? 'Pick another tile above to see other visits.' : 'Visits appear when an installation is completed (free visits) or a client books a paid visit.'}
+          >
+            {page > 1 && <Button onClick={() => setPage(1)}>Back to first page</Button>}
+          </EmptyState>
         ) : (
           <Table>
             <thead>
@@ -528,6 +499,7 @@ export default function AmcBoard({
             </tbody>
           </Table>
         )}
+        {!loading && rows.length > 0 && <TablePagination page={page} totalPages={totalPages} total={total} pageSize={PAGE_SIZE} onPageChange={setPage} />}
       </Card>
 
       {openVisit && (
